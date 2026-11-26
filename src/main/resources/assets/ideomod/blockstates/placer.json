@@ -1,0 +1,48 @@
+{
+  "variants": {
+    "facing=north,triggered=false": {
+      "model": "ideomod:block/placer"
+    },
+    "facing=east,triggered=false": {
+      "model": "ideomod:block/placer",
+      "y": 90
+    },
+    "facing=south,triggered=false": {
+      "model": "ideomod:block/placer",
+      "y": 180
+    },
+    "facing=west,triggered=false": {
+      "model": "ideomod:block/placer",
+      "y": 270
+    },
+    "facing=up,triggered=false": {
+      "model": "ideomod:block/placer_vertical"
+    },
+    "facing=down,triggered=false": {
+      "model": "ideomod:block/placer_vertical",
+      "x": 180
+    },
+    "facing=north,triggered=true": {
+      "model": "ideomod:block/placer"
+    },
+    "facing=east,triggered=true": {
+      "model": "ideomod:block/placer",
+      "y": 90
+    },
+    "facing=south,triggered=true": {
+      "model": "ideomod:block/placer",
+      "y": 180
+    },
+    "facing=west,triggered=true": {
+      "model": "ideomod:block/placer",
+      "y": 270
+    },
+    "facing=up,triggered=true": {
+      "model": "ideomod:block/placer_vertical"
+    },
+    "facing=down,triggered=true": {
+      "model": "ideomod:block/placer_vertical",
+      "x": 180
+    }
+  }
+}

@@ -64,12 +64,10 @@ public class MachineStorageBlock extends AbstractMachineBlock {
     // ========================================================================
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                 Block neighborBlock, BlockPos neighborPos, boolean movedByPiston) {
-        super.neighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
+        super.onNeighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
         if (level.isClientSide() || !(level.getBlockEntity(pos) instanceof MachineStorageBlockEntity storage)) return;
-        if (storage.isPistonSettling()) return;
-
         storage.forgetGoneFeeders(level, pos);
 
         boolean powered = level.hasNeighborSignal(pos);
@@ -132,8 +130,12 @@ public class MachineStorageBlock extends AbstractMachineBlock {
 
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
         super.onPlace(state, level, pos, oldState, movedByPiston);
-        if (!level.isClientSide() && !state.is(oldState.getBlock())
+        // Placed by hand or by a swap: take the signal as it is, without pushing (see tick()). Set down by
+        // a piston: nothing here; TRIGGERED travels with the block, and MachineLanding has it look at
+        // its input once the whole group is down.
+        if (!level.isClientSide() && !state.is(oldState.getBlock()) && !movedByPiston
                 && level.getBlockEntity(pos) instanceof MachineStorageBlockEntity storage) {
             storage.setPistonSettling(true);
             level.scheduleTick(pos, this, 1, TickPriority.HIGH);

@@ -141,7 +141,9 @@ public class FramedBlockItemModel implements BakedModel {
      *
      * Uses the inner block's defaultBlockState() when querying quads,
      * ensuring multi-element models and state-dependent textures resolve
-     * correctly. Frame overlay quads use null state (they're state-independent).
+     * correctly. Frame overlay quads use null state (they're state-independent)
+     * and are all returned in the side-less (direction == null) list, after the
+     * inner quads, so they are drawn last.
      */
     private static class CompositeModel implements BakedModel {
 
@@ -160,14 +162,22 @@ public class FramedBlockItemModel implements BakedModel {
                                          RandomSource random) {
             // Use the stored inner state for correct quad resolution
             List<BakedQuad> innerQuads = innerModel.getQuads(innerState, direction, random);
-            List<BakedQuad> frameQuads = frameModel.getQuads(null, direction, random);
 
-            if (innerQuads.isEmpty()) return frameQuads;
-            if (frameQuads.isEmpty()) return innerQuads;
+            // The item renderer draws the six per-side lists first and the side-less list
+            // (direction == null) last, and where two quads share a plane the one drawn
+            // later is the one seen. An inner model whose outer faces have no cullface
+            // (Odd Slime) keeps those faces in the side-less list, so they used to be drawn
+            // after the frame's per-side faces and covered the frame. All frame quads are
+            // therefore held back to the end of the side-less list: the frame is always
+            // drawn after every inner quad, whichever list the inner quads come from.
+            if (direction != null) return innerQuads;
 
-            List<BakedQuad> combined = new ArrayList<>(innerQuads.size() + frameQuads.size());
+            List<BakedQuad> combined = new ArrayList<>(innerQuads.size() + 12);
             combined.addAll(innerQuads);
-            combined.addAll(frameQuads);
+            for (Direction side : Direction.values()) {
+                combined.addAll(frameModel.getQuads(null, side, random));
+            }
+            combined.addAll(frameModel.getQuads(null, null, random));
             return combined;
         }
 

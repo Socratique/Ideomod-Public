@@ -17,7 +17,6 @@ import net.minecraftforge.fml.common.Mod;
  * using RegisterCommandsEvent, which fires when the server starts.
  * 
  * Current commands:
- *   /judgement - Triggers the Judgement stare effect on the player
  *                Requires op level 2 (same as /give, /tp, etc.)
  *   /ideomod reload - Reloads the ideomod.json config from disk
  *                      Requires op level 2

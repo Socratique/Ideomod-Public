@@ -68,7 +68,7 @@ import java.util.List;
  */
 public class FramedBlock extends Block implements IFrameBlock, EntityBlock {
 
-    public static final BooleanProperty ACTIVE = BooleanProperty.create("active");
+    public static final BooleanProperty ACTIVE = com.ideomancer.ideomod.block.ModBlockStateProperties.ACTIVE;
     public static final DirectionProperty FACING = DirectionalBlock.FACING;
     public static final IntegerProperty INNER_STICKY = IntegerProperty.create("inner_sticky", 0, 4);
 
@@ -270,6 +270,12 @@ public class FramedBlock extends Block implements IFrameBlock, EntityBlock {
             ItemStack drop = FramedBlockLoot.createDrop(fbe);
             return Collections.singletonList(drop);
         }
+        // Destroyed while a piston was moving it: the inner block is in the move's data, not in a
+        // block entity of ours (see MovingBlockEntityData.takeCarriedForDrops).
+        if (com.ideomancer.ideomod.block.movement.MovingBlockEntityData.takeCarriedForDrops(state, builder)
+                instanceof FramedBlockEntity carried && carried.hasInnerBlock()) {
+            return Collections.singletonList(FramedBlockLoot.createDrop(carried));
+        }
         return Collections.singletonList(new ItemStack(frameMaterial.getFramedBlockItem()));
     }
 
@@ -296,19 +302,31 @@ public class FramedBlock extends Block implements IFrameBlock, EntityBlock {
         }
     }
 
+    /** The plain frame of this framed block's material, keeping whether it is active. */
+    private BlockState plainFrameState(BlockState state) {
+        Block frameBlock = frameMaterial == FrameMaterial.IRON
+                ? com.ideomancer.ideomod.registry.ModBlocks.IRON_FRAME.get()
+                : com.ideomancer.ideomod.registry.ModBlocks.COPPER_FRAME.get();
+        return frameBlock.defaultBlockState().setValue(FrameBlock.ACTIVE, state.getValue(ACTIVE));
+    }
+
+    /**
+     * A framed block with nothing inside it is just a frame (the Ideomancer, 2026-11-23), so it
+     * becomes one. Checked a tick after placing: an item's inner block and a moved block's data
+     * are put in straight after the block is set, in the same tick.
+     */
+    @Override
+    public void tick(BlockState state, net.minecraft.server.level.ServerLevel level, BlockPos pos,
+                     net.minecraft.util.RandomSource random) {
+        FramedBlockEntity fbe = getFramedBE(level, pos);
+        if (fbe == null || !fbe.hasInnerBlock()) {
+            level.setBlock(pos, plainFrameState(state), Block.UPDATE_ALL);
+        }
+    }
+
     private void meltIceToWaterloggedFrame(BlockState state, net.minecraft.server.level.ServerLevel level,
                                             BlockPos pos) {
-        Block frameBlock;
-        if (frameMaterial == FrameMaterial.IRON) {
-            frameBlock = com.ideomancer.ideomod.registry.ModBlocks.IRON_FRAME.get();
-        } else {
-            frameBlock = com.ideomancer.ideomod.registry.ModBlocks.COPPER_FRAME.get();
-        }
-
-        boolean wasActive = state.getValue(ACTIVE);
-        BlockState frameState = frameBlock.defaultBlockState()
-                .setValue(FrameBlock.ACTIVE, wasActive)
-                .setValue(FrameBlock.WATERLOGGED, true);
+        BlockState frameState = plainFrameState(state).setValue(FrameBlock.WATERLOGGED, true);
 
         level.setBlock(pos, frameState, Block.UPDATE_ALL);
         level.scheduleTick(pos, net.minecraft.world.level.material.Fluids.WATER,
@@ -572,6 +590,7 @@ public class FramedBlock extends Block implements IFrameBlock, EntityBlock {
             if (!state.is(oldState.getBlock())) {
                 FrameActivation.markDirty(level, pos);
             }
+            level.scheduleTick(pos, this, 1);   // an empty one becomes a plain frame (see tick)
         }
     }
 

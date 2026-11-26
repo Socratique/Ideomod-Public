@@ -62,7 +62,7 @@ public interface IMachineFamily {
 
         // A switched-on Grabber holds any machine block, as slime does (README: "On: it also
         // grabs as a slime block does"). Without this the Grabber agreed to stick but the other
-        // machine block refused, so it glued nothing but its own kind (found 2026-10-25).
+        // machine block refused, so it glued nothing but its own kind.
         if (otherBlock instanceof MachineGrabberBlock && other.getValue(MachineGrabberBlock.POWERED)) return true;
 
         // Machine Family: type-aware check

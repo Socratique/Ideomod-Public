@@ -70,7 +70,7 @@ public class ModTags {
      * like obsidian that ARE destructible but should still be immovable.
      *
      * Tag file: data/ideomod/tags/blocks/immovable_when_framed.json
-     * (Audit item #20, added 2026-03-13)
+     *
      */
     public static final TagKey<Block> IMMOVABLE_WHEN_FRAMED =
             BlockTags.create(new ResourceLocation(Ideomod.MOD_ID, "immovable_when_framed"));

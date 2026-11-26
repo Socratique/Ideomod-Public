@@ -55,8 +55,8 @@ public class MachineRepeaterBlock extends AbstractMachineBlock {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MachineRepeaterBlock.class);
 
-    public static final BooleanProperty POWERED = BooleanProperty.create("powered");
-    public static final IntegerProperty DELAY = IntegerProperty.create("delay", 1, 4);
+    public static final BooleanProperty POWERED = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
+    public static final IntegerProperty DELAY = net.minecraft.world.level.block.state.properties.BlockStateProperties.DELAY;
 
     /**
      * Position-based anti-feedback for signal reads through solid blocks.
@@ -65,7 +65,7 @@ public class MachineRepeaterBlock extends AbstractMachineBlock {
      * allowing other instances of this class to output normally through solid
      * blocks. Passed to MachineRedstoneHelper for vanilla signal reads.
      *
-     * FIX 2026-03-29: Changed from ThreadLocal<Boolean> to ThreadLocal<BlockPos>
+     * Changed from ThreadLocal<Boolean> to ThreadLocal<BlockPos>
      * to allow same-type machine blocks to power each other through solid blocks.
      */
     static final ThreadLocal<BlockPos> shouldSignal = ThreadLocal.withInitial(() -> null);
@@ -116,6 +116,9 @@ public class MachineRepeaterBlock extends AbstractMachineBlock {
             BlockEntity be = realLevel.getBlockEntity(pos);
             if (be instanceof MachineFrameBlockEntity machineBE) {
                 Direction inputFace = machineBE.getInputFace();
+                // Just landed from a piston move, saved data (input side included) not back yet: silent,
+                // or it would light every side for that moment and fire the block behind it.
+                if (inputFace == null && machineBE.isLanding()) return 0;
                 if (inputFace != null && direction == inputFace.getOpposite()) {
                     return 0;
                 }
@@ -131,10 +134,15 @@ public class MachineRepeaterBlock extends AbstractMachineBlock {
         return getSignal(state, level, pos, direction);
     }
 
+    @Override
+    protected ThreadLocal<BlockPos> inputReadGuard() {
+        return shouldSignal;   // its output follows its input side: see AbstractMachineBlock.afterLanding
+    }
+
     // ==================== neighborChanged ====================
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block sourceBlock, BlockPos sourcePos, boolean movedByPiston) {
         if (level.isClientSide()) return;
         if (pos.equals(updatingPos.get())) return; // Re-entrant call from our own tick — ignore
@@ -248,7 +256,7 @@ public class MachineRepeaterBlock extends AbstractMachineBlock {
                 level.setBlock(pos, state.setValue(DELAY, beDelay), 3);
             }
 
-            // FIX 2026-03-29: Notify neighbors of adjacent blocks so power
+            // Notify neighbors of adjacent blocks so power
             // propagates through solid blocks (like vanilla repeaters do).
             if (wasPowered != shouldPower) {
                 for (Direction dir : Direction.values()) {
@@ -265,7 +273,8 @@ public class MachineRepeaterBlock extends AbstractMachineBlock {
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos,
                          BlockState oldState, boolean movedByPiston) {
-        // FIX 2026-03-31: Added !movedByPiston guard. During piston movement,
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
+        // Added !movedByPiston guard. During piston movement,
         // onMovementRestored already handles rescheduling the evaluation tick.
         // Scheduling a tick here could cause premature re-evaluation before
         // neighboring blocks have settled at their new positions.
@@ -282,7 +291,7 @@ public class MachineRepeaterBlock extends AbstractMachineBlock {
                           BlockState newState, boolean movedByPiston) {
         if (!state.is(newState.getBlock())) {
             super.onRemove(state, level, pos, newState, movedByPiston);
-            // FIX 2026-03-29: Added !movedByPiston guard. During piston movement,
+            // Added !movedByPiston guard. During piston movement,
             // blocks are temporarily removed — firing neighbor updates here would
             // cause unnecessary redstone recalculations mid-move.
             if (!level.isClientSide() && !movedByPiston && state.getValue(POWERED)) {

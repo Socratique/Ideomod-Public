@@ -56,6 +56,8 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
     // NBT tags
     private static final String TAG_TRANSIT_ITEM = "TransitItem";
     private static final String TAG_COOLDOWN = "TransferCooldown";
+    /** Game time when a piston move picked this pipe up (movement data only). */
+    private static final String TAG_MOVE_STARTED = "MoveStarted";
     private static final String TAG_ROUND_ROBIN = "RoundRobinIndex";
     private static final String TAG_LAST_INPUT_FACE = "LastInputFace";
 
@@ -309,7 +311,7 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
      */
     @Override
     public boolean canPlaceItemThroughFace(int slot, ItemStack stack, @Nullable Direction direction) {
-        if (slot == TRANSIT_SLOT) {
+        if (slot == TRANSIT_SLOT && canPlaceItem(slot, stack)) {
             pendingInputFace.set(direction);
             return true;
         }
@@ -346,10 +348,10 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
     @Override
     public void load(CompoundTag tag) {
         super.load(tag);
-        // Load transit item
+        // Load transit item (the update clients get leaves it out: their copy stays as the GUI set it)
         if (tag.contains(TAG_TRANSIT_ITEM)) {
             this.transitItem = ItemStack.of(tag.getCompound(TAG_TRANSIT_ITEM));
-        } else {
+        } else if (!this.readingClientUpdate) {
             this.transitItem = ItemStack.EMPTY;
         }
         this.transferCooldown = tag.getInt(TAG_COOLDOWN);
@@ -365,14 +367,15 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
     // CLIENT SYNC
     // ========================================================================
 
+    /**
+     * The item in transit is not sent to clients: the pipe's look comes from its FILLED block
+     * state, and the open GUI gets the slot from the menu. (It can be a full shulker box, and
+     * this goes to every client near the pipe each time an item passes.) Cooldown and round-robin
+     * are server-only too.
+     */
     @Override
     public CompoundTag getUpdateTag() {
-        CompoundTag tag = super.getUpdateTag();
-        if (!this.transitItem.isEmpty()) {
-            tag.put(TAG_TRANSIT_ITEM, this.transitItem.save(new CompoundTag()));
-        }
-        // Cooldown and round-robin are server-only, no need to sync
-        return tag;
+        return super.getUpdateTag();
     }
 
     // ========================================================================
@@ -386,6 +389,7 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
             tag.put(TAG_TRANSIT_ITEM, this.transitItem.save(new CompoundTag()));
         }
         tag.putInt(TAG_COOLDOWN, this.transferCooldown);
+        if (this.level != null) tag.putLong(TAG_MOVE_STARTED, this.level.getGameTime());
         tag.putInt(TAG_ROUND_ROBIN, this.roundRobinIndex);
         if (this.lastInputFace != null) {
             tag.putInt(TAG_LAST_INPUT_FACE, this.lastInputFace.get3DDataValue());
@@ -401,13 +405,17 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
         } else {
             this.transitItem = ItemStack.EMPTY;
         }
-        this.transferCooldown = tag.getInt(TAG_COOLDOWN);
-        // Ensure minimum cooldown after piston movement to prevent
-        // items from being pushed on the very first tick at the new position.
-        // This gives the world state time to settle after the move.
-        if (this.transferCooldown < getConfigTransferCooldown()) {
-            this.transferCooldown = getConfigTransferCooldown();
+        // The wait before the next push keeps counting while the pipe is being moved. Until
+        // 2026-11-23 every landing restarted the full wait, so a row moved every few ticks (an
+        // Engine at interval 5) never passed an item on, and at 10 it never reached the chest at
+        // the end (the Ideomancer found it in play). Nothing is pushed in the landing tick itself:
+        // a landed pipe first ticks on the next tick, when the whole group has landed.
+        int cooldown = tag.getInt(TAG_COOLDOWN);
+        if (tag.contains(TAG_MOVE_STARTED) && this.level != null) {
+            long inFlight = this.level.getGameTime() - tag.getLong(TAG_MOVE_STARTED);
+            if (inFlight > 0) cooldown -= (int) Math.min(inFlight, cooldown);
         }
+        this.transferCooldown = Math.max(cooldown, 0);
         this.roundRobinIndex = tag.getInt(TAG_ROUND_ROBIN);
         if (tag.contains(TAG_LAST_INPUT_FACE)) {
             this.lastInputFace = Direction.from3DDataValue(tag.getInt(TAG_LAST_INPUT_FACE));

@@ -111,9 +111,7 @@ public abstract class PistonBaseBlockClientMixin {
 
     /**
      * If the block at sourcePos is a HollowstoneBlock with an inner block,
-     * store its inner block ID in MovingFrameData keyed by destPos.
-     * Uses Direction.NORTH and innerSticky=0 as placeholders (unused by
-     * the renderer for hollowstone — it renders default state only).
+     * store its inner block's state in MovingFrameData keyed by destPos.
      */
     @Unique
     private static boolean ideomod$captureIfHollowstone(Level level, BlockPos sourcePos, BlockPos destPos) {
@@ -123,11 +121,10 @@ public abstract class PistonBaseBlockClientMixin {
         BlockEntity be = level.getBlockEntity(sourcePos);
         if (!(be instanceof HollowstoneBlockEntity hollowBE)) return false;
 
-        ResourceLocation innerBlockId = hollowBE.getInnerBlockId();
-        if (innerBlockId == null) return false;
+        BlockState innerState = hollowBE.getInnerState();
+        if (innerState == null) return false;
 
-        // Store with dummy facing/innerSticky — renderer uses defaultBlockState for hollowstone
-        MovingFrameData.store(destPos, innerBlockId, Direction.NORTH, 0);
+        MovingFrameData.storeHollowstone(destPos, innerState);
         return true;
     }
 }

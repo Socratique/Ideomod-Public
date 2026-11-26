@@ -82,7 +82,7 @@ public class MachineTrackBlock extends AbstractMachineBlock {
     // ========================================================================
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block neighborBlock, BlockPos neighborPos, boolean movedByPiston) {
         if (level.isClientSide) return;
         int now = redstoneInputs(level, pos);
@@ -91,6 +91,9 @@ public class MachineTrackBlock extends AbstractMachineBlock {
             int before = machine.getTrackInputs();
             machine.setTrackInputs(now);
             int rising = before < 0 ? 0 : now & ~before;   // -1: first look after an upgrade, record only
+            // After a piston move this runs once the whole group is down (MachineLanding), against the
+            // sides that were lit before the move: a source that moved along is on the same side as
+            // before, so it is not a new signal; one that was standing where the Track landed is.
             if (rising != 0) {
                 Direction from = Direction.from3DDataValue(Integer.numberOfTrailingZeros(rising));
                 receivePulse(level, pos, from, level.getGameTime() * 31 + pos.asLong());
@@ -101,9 +104,11 @@ public class MachineTrackBlock extends AbstractMachineBlock {
 
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
         if (level.isClientSide() || oldState.is(this)) return;
-        // A Track set down next to a signal that is already on does not pulse: only a rising edge does.
-        if (level.getBlockEntity(pos) instanceof MachineFrameBlockEntity machine) {
+        // A Track placed next to a signal that is already on does not pulse: only a rising edge does.
+        // (Set down by a piston, it keeps the sides it had lit before the move: see onNeighborChanged.)
+        if (!movedByPiston && level.getBlockEntity(pos) instanceof MachineFrameBlockEntity machine) {
             machine.setTrackInputs(redstoneInputs(level, pos));
         }
         // During piston movement blocks are removed and put back; skip the neighbour updates then.

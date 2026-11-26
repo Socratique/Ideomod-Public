@@ -3,6 +3,7 @@ package com.ideomancer.ideomod.block.frame;
 import com.ideomancer.ideomod.block.OddstoneBlock;
 import com.ideomancer.ideomod.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
@@ -10,6 +11,7 @@ import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.HoneyBlock;
@@ -323,6 +325,30 @@ public class FramedBlockEntity extends BlockEntity implements IPistonMovable {
             setChanged();
             // Sync INNER_STICKY and INNER_LIGHT to blockstate after piston restore
             updateBlockstateFromInner();
+        }
+    }
+
+    /**
+     * A piston sets the block down and tells its neighbours before the inner block is back (the
+     * data is restored just after), so they saw an empty framed block: no conductor, no signal.
+     * Now that the inner block is known again they are told once more. Without this a lamp, dust,
+     * repeater or piston beside a framed block that had just been pushed into place kept its old
+     * reading until something else updated it (framed stone between a repeater and a lamp left
+     * the lamp dark; a framed redstone block lit nothing).
+     */
+    @Override
+    public void onMovementRestored(Level level, BlockPos pos) {
+        if (level.isClientSide() || !hasInnerBlock()) return;
+        BlockState state = level.getBlockState(pos);
+        if (!(state.getBlock() instanceof FramedBlock)) return;
+        Block block = state.getBlock();
+        level.updateNeighborsAt(pos, block);
+        // A side the inner block powers strongly: the blocks around that neighbour read the power
+        // through it, so they are told too (as a lever or a repeater tells them).
+        for (Direction dir : Direction.values()) {
+            if (state.getDirectSignal(level, pos, dir) > 0) {
+                level.updateNeighborsAt(pos.relative(dir.getOpposite()), block);
+            }
         }
     }
 

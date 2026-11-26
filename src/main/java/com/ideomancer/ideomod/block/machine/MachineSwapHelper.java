@@ -83,6 +83,7 @@ public final class MachineSwapHelper {
         //         in getSpecializationBlock(). Reverse mapping in ensureBlockToItem().
 
         itemToBlock.put(Items.FURNACE,         () -> ModBlocks.MACHINE_ENGINE.get());
+        itemToBlock.put(Items.NOTE_BLOCK,      () -> ModBlocks.MACHINE_COUNTER.get());
 
         // Grabber: slime/honey block items
         itemToBlock.put(Items.SLIME_BLOCK,    () -> ModBlocks.MACHINE_SLIME_GRABBER.get());
@@ -148,7 +149,7 @@ public final class MachineSwapHelper {
         }
 
         // A full Fluid Pipe's slot holds a water or lava bucket, so those also mean Fluid Pipe
-        // (2026-10-25: a full pipe broken and placed again came back as a plain Machine Base).
+        // (a full pipe broken and placed again came back as a plain Machine Base).
         // Kept out of itemToBlock so the canonical item (creative tab, middle-click) stays Bucket.
         if (item == Items.WATER_BUCKET || item == Items.LAVA_BUCKET) {
             return ModBlocks.MACHINE_FLUID_PIPE.get();

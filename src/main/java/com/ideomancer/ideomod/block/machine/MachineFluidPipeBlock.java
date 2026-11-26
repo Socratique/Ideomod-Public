@@ -33,6 +33,8 @@ import org.slf4j.LoggerFactory;
  * - Auto-push: when holding fluid, pushes to adjacent empty fluid pipes on cooldown
  * - Deposit: when no valid pipe target, places fluid in world or fills cauldron
  * - Water+Lava collision: bucket replaced with obsidian -> auto-revert to Machine Base
+ * - Broken while full: the fluid stays where the pipe stood, as a source block, and the pipe
+ *   drops empty (onRemove, createDropStack, FluidLeftBehind)
  *
  * REDSTONE (OPPOSITE of item Pipe):
  * ==================================
@@ -257,6 +259,14 @@ public class MachineFluidPipeBlock extends AbstractMachineBlock {
         int startIndex = pipe.getRoundRobinIndex();
         FluidType myFluid = pipe.getFluidType();
 
+        // A block beside an outlet is still being moved by a piston: wait for it. It may be the
+        // next pipe of this pipe's own row. A short pulse sets the pipe on the piston down a tick
+        // before the rest of its group, and now that the wait keeps counting through a move it can
+        // be ready at once: it found no pipe ahead yet and let its fluid out sideways into the world.
+        for (Direction outputDir : outputOrder) {
+            if (level.getBlockState(pos.relative(outputDir)).is(Blocks.MOVING_PISTON)) return false;
+        }
+
         // Pass 1: Try to push to adjacent Fluid Pipes
         for (int i = 0; i < outputOrder.length; i++) {
             int tryIndex = (startIndex + i) % outputOrder.length;
@@ -396,14 +406,39 @@ public class MachineFluidPipeBlock extends AbstractMachineBlock {
     @Override
     public void onRemove(BlockState state, Level level, BlockPos pos,
                           BlockState newState, boolean movedByPiston) {
-        // No transit items to drop (fluid state is in the BE, not a slot item).
-        // The bucket in slot 0 is handled by AbstractMachineBlock's drop logic.
         if (!state.is(newState.getBlock())) {
+            // Really broken (by hand in any game mode, blown up, cut, replaced): the fluid stays
+            // where the pipe stood. Not on a swap (the item taken out of the slot in the GUI is
+            // the full bucket itself, so the fluid goes with it) and not on a piston move (the
+            // pipe carries its fluid). FluidLeftBehind puts it down once the pipe is gone.
+            if (!level.isClientSide() && !MachineSwapHelper.isSwapping() && !movedByPiston
+                    && level.getBlockEntity(pos) instanceof MachineFluidPipeBlockEntity pipe) {
+                FluidLeftBehind.leave(level, pos, pipe.takeFluidForRemoval());
+            }
             if (!level.isClientSide()) {
                 FrameActivation.markDirty(level, pos);
             }
         }
         super.onRemove(state, level, pos, newState, movedByPiston);
+    }
+
+    /**
+     * A Fluid Pipe always drops empty: its item carries an empty bucket (2026-11-26; before, a
+     * full pipe's item carried the full bucket and placed back full). The fluid is left in the
+     * world by onRemove, whichever of the two vanilla runs first (a player's break removes the
+     * block and then asks for drops; an explosion asks for drops and then removes it).
+     *
+     * Destroyed while a piston was moving it there is no onRemove of ours, so the fluid is noted
+     * here, to be put down where the moving block was.
+     */
+    @Override
+    protected ItemStack createDropStack(MachineFrameBlockEntity be, net.minecraft.world.level.storage.loot.LootParams.Builder builder) {
+        if (be instanceof MachineFluidPipeBlockEntity pipe && pipe.hasFluid()
+                && builder.getOptionalParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_ENTITY)
+                        instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity moving) {
+            FluidLeftBehind.leave(builder.getLevel(), moving.getBlockPos(), pipe.getFluidType());
+        }
+        return MachineSwapHelper.createPreloadedStack(this);
     }
 
     // ========================================================================

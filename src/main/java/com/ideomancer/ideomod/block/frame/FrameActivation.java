@@ -48,7 +48,7 @@ import com.ideomancer.ideomod.block.machine.MachineFrameBlock;
  * bridging.
  *
  * Raw vanilla iron_block / copper_block are NOT conductors. They were
- * removed 2026-04-19 -- the feature added too much complexity for a
+ * removed -- the feature added too much complexity for a
  * behavior that had no visual indication on the vanilla block.
  *
  * THE ALGORITHM:
@@ -216,7 +216,7 @@ public class FrameActivation {
     /**
      * Check if a block at a position is an activated conductor.
      * Covers IFrameBlocks via ACTIVE property. (Raw vanilla metals were
-     * removed as conductors on 2026-04-19.)
+     * removed as conductors.)
      */
     public static boolean isActivatedConductor(BlockState state, BlockPos pos) {
         return state.getBlock() instanceof IFrameBlock && isActive(state);
@@ -411,7 +411,7 @@ public class FrameActivation {
                     // Only queue a neighbour that can take this signal (shares a metal with it).
                     // Queuing an incompatible one would mark its position as reached and
                     // block a real, same-metal signal arriving later at equal strength
-                    // (fixed 2026-10-25: a copper frame beside an iron one could stay off).
+                    // (a copper frame beside an iron one could stay off).
                     if (isConductor(neighborState) && shareMaterial(getConductiveMaterials(neighborState), outgoing)) {
                         bestQueued.put(neighborPacked, nextStrength);
                         queue.add(new SignalEntry(neighborPos, outgoing, nextStrength));

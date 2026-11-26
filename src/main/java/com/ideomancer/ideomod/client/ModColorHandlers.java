@@ -177,7 +177,7 @@ public class ModColorHandlers {
                         ? POWER_COLORS[15] : POWER_COLORS[0];
             }
             return 0xFFFFFF;
-        }, ModBlocks.MACHINE_PULSER.get());
+        }, ModBlocks.MACHINE_PULSER.get(), ModBlocks.MACHINE_COUNTER.get());
 
         // Machine Engine: tintIndex 1 on inner underlay cuboid.
         // Binary: off = dark maroon, on = bright red (pulsing).
@@ -281,7 +281,7 @@ public class ModColorHandlers {
                 return POWER_COLORS[0];
             }
             return 0xFFFFFF;
-        }, ModItems.MACHINE_PULSER.get());
+        }, ModItems.MACHINE_PULSER.get(), ModItems.MACHINE_COUNTER.get());
 
         // Machine Engine item: show unpowered (dark maroon)
         event.register((stack, tintIndex) -> {

@@ -85,7 +85,10 @@ public class MachineFrameMenu extends AbstractContainerMenu {
     private static final int DATA_ENGINE_LIT_DURATION = 7;
     private static final int DATA_ENGINE_INTERVAL = 8;
     private static final int DATA_IS_ENGINE = 9;
-    private static final int DATA_SIZE = 10;
+    private static final int DATA_COUNTER_TARGET = 10;
+    private static final int DATA_COUNTER_COUNT = 11;
+    private static final int DATA_IS_COUNTER = 12;
+    private static final int DATA_SIZE = 13;
 
     /** Server-side constructor. */
     public MachineFrameMenu(int containerId, Inventory playerInv, BlockPos pos) {
@@ -107,6 +110,9 @@ public class MachineFrameMenu extends AbstractContainerMenu {
                 if (index == DATA_ENGINE_LIT_DURATION) return container.getEngineLitDuration();
                 if (index == DATA_ENGINE_INTERVAL) return container.getEnginePulseInterval();
                 if (index == DATA_IS_ENGINE) return container.isEngine() ? 1 : 0;
+                if (index == DATA_COUNTER_TARGET) return container.getCounterTarget();
+                if (index == DATA_COUNTER_COUNT) return container.getCounterCount();
+                if (index == DATA_IS_COUNTER) return container.isCounter() ? 1 : 0;
                 return 0;
             }
             @Override public void set(int index, int value) { }
@@ -157,6 +163,9 @@ public class MachineFrameMenu extends AbstractContainerMenu {
     public boolean isTransformer() { return this.machineData.get(DATA_IS_TRANSFORMER) == 1; }
     public boolean isTimer() { return this.machineData.get(DATA_IS_TIMER) == 1; }
     public boolean isEngine() { return this.machineData.get(DATA_IS_ENGINE) == 1; }
+    public boolean isCounter() { return this.machineData.get(DATA_IS_COUNTER) == 1; }
+    public int getCounterTarget() { return Math.max(1, this.machineData.get(DATA_COUNTER_TARGET)); }
+    public int getCounterCount() { return this.machineData.get(DATA_COUNTER_COUNT); }
 
     public int getEngineLitTime() {
         return this.machineData.get(DATA_ENGINE_LIT_TIME);
@@ -236,9 +245,13 @@ public class MachineFrameMenu extends AbstractContainerMenu {
         this.container.stopOpen(player);
     }
 
+    // Every slot of the machine asks the block entity (through the container) what may go in, so
+    // the GUI refuses what hoppers and pipes are refused: items that must not be nested (see
+    // ContainerNesting). The machine slot used to take anything, another machine's item included.
     private static class SpecSlot extends Slot {
         public SpecSlot(PositionBoundContainer container, int slot, int x, int y) { super(container, slot, x, y); }
         @Override public int getMaxStackSize() { return 1; }
+        @Override public boolean mayPlace(ItemStack stack) { return this.container.canPlaceItem(this.getContainerSlot(), stack); }
     }
 
     private static class StorageSlot extends Slot {
@@ -247,7 +260,7 @@ public class MachineFrameMenu extends AbstractContainerMenu {
             super(container, slot, x, y);
             this.container = container;
         }
-        @Override public boolean mayPlace(ItemStack stack) { return container.isStorage(); }
+        @Override public boolean mayPlace(ItemStack stack) { return container.isStorage() && container.canPlaceItem(this.getContainerSlot(), stack); }
         @Override public boolean mayPickup(Player player) { return container.isStorage() && this.hasItem(); }
         @Override public boolean isActive() { return container.isStorage(); }
     }
@@ -259,9 +272,7 @@ public class MachineFrameMenu extends AbstractContainerMenu {
             this.container = container;
         }
         @Override public boolean mayPlace(ItemStack stack) {
-            if (container.isPipe()) return true;
-            if (container.isEngine()) return net.minecraftforge.common.ForgeHooks.getBurnTime(stack, null) > 0;
-            return false;
+            return (container.isPipe() || container.isEngine()) && container.canPlaceItem(this.getContainerSlot(), stack);
         }
         @Override public boolean mayPickup(Player player) {
             return (container.isPipe() || container.isEngine()) && this.hasItem();

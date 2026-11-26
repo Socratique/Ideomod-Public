@@ -70,7 +70,7 @@ public class MachineTransmitterBlock extends AbstractMachineBlock {
     private static final Logger LOGGER = LoggerFactory.getLogger(MachineTransmitterBlock.class);
 
     /** Whether this transmitter is active (either source or receiver). */
-    public static final BooleanProperty POWERED = BooleanProperty.create("powered");
+    public static final BooleanProperty POWERED = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
 
     /**
      * Whether this transmitter is in SOURCE mode (receiving external
@@ -372,7 +372,7 @@ public class MachineTransmitterBlock extends AbstractMachineBlock {
      * - RECEIVER state: completely ignored — receivers don't read input.
      */
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block sourceBlock, BlockPos sourcePos, boolean movedByPiston) {
         if (level.isClientSide()) return;
         if (pos.equals(updatingPos.get())) return;
@@ -434,6 +434,25 @@ public class MachineTransmitterBlock extends AbstractMachineBlock {
         }
 
         FrameActivation.markDirty(level, pos);
+    }
+
+    /**
+     * After a piston move. The ordinary look (super) covers the redstone beside it: a signal standing
+     * where it landed makes it a source and tells its channel, one left behind turns it and its
+     * receivers off. What that look cannot know is that the Transmitter itself is somewhere else now:
+     * a source that is still a source changes nothing in itself, yet other Transmitters are in reach
+     * of it; a receiver may have left its source behind; one that was off may have come into reach of
+     * a source. So it tells its channel where it is, and looks for a source itself.
+     */
+    @Override
+    protected void afterLanding(BlockState state, Level level, BlockPos pos, MachineFrameBlockEntity be) {
+        super.afterLanding(state, level, pos, be);
+        if (level instanceof ServerLevel serverLevel && level.getBlockState(pos).is(this)) {
+            notifyMatchingTransmitters(serverLevel, pos);
+            if (!serverLevel.getBlockTicks().hasScheduledTick(pos, this)) {
+                serverLevel.scheduleTick(pos, this, 2, TickPriority.NORMAL);
+            }
+        }
     }
 
     // ==================== tick ====================
@@ -653,6 +672,7 @@ public class MachineTransmitterBlock extends AbstractMachineBlock {
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos,
                          BlockState oldState, boolean movedByPiston) {
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
         if (!level.isClientSide() && !state.is(oldState.getBlock()) && !movedByPiston) {
             if (!MachineSwapHelper.isSwapping()) {
                 // Normal placement (from player/piston/world gen): spec item

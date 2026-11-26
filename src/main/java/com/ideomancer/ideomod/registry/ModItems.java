@@ -63,14 +63,17 @@ public class ModItems {
 
     // Hollowstone
     public static final RegistryObject<Item> HOLLOW_STONE = ITEMS.register("hollow_stone",
-            () -> new BlockItem(ModBlocks.HOLLOW_STONE.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.block.HollowstoneBlockItem(ModBlocks.HOLLOW_STONE.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> HOLLOW_STONE_SHARD = ITEMS.register("hollow_stone_shard",
             () -> new Item(new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_BLOCK = ITEMS.register("machine_block",
-            () -> new BlockItem(ModBlocks.MACHINE_BLOCK.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_BLOCK.get(), new Item.Properties()));
     
+    public static final RegistryObject<Item> PLACER = ITEMS.register("placer",
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.PLACER.get(), new Item.Properties()));
+
     public static final RegistryObject<Item> ODD_SLIME = ITEMS.register("odd_slime",
             () -> new BlockItem(ModBlocks.ODD_SLIME.get(), new Item.Properties()));
 
@@ -81,66 +84,68 @@ public class ModItems {
             () -> new BlockItem(ModBlocks.ODDSTONE_ATTRACTOR.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_TRACK = ITEMS.register("machine_track",
-            () -> new BlockItem(ModBlocks.MACHINE_TRACK.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_TRACK.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_TROLLEY = ITEMS.register("machine_trolley",
-            () -> new BlockItem(ModBlocks.MACHINE_TROLLEY.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_TROLLEY.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_CONDUCTOR = ITEMS.register("machine_conductor",
-            () -> new BlockItem(ModBlocks.MACHINE_CONDUCTOR.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_CONDUCTOR.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_PIPE = ITEMS.register("machine_pipe",
-            () -> new BlockItem(ModBlocks.MACHINE_PIPE.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_PIPE.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_FLUID_PIPE = ITEMS.register("machine_fluid_pipe",
-            () -> new BlockItem(ModBlocks.MACHINE_FLUID_PIPE.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_FLUID_PIPE.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_PISTON = ITEMS.register("machine_piston",
-            () -> new BlockItem(ModBlocks.MACHINE_PISTON.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_PISTON.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_STICKY_PISTON = ITEMS.register("machine_sticky_piston",
-            () -> new BlockItem(ModBlocks.MACHINE_STICKY_PISTON.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_STICKY_PISTON.get(), new Item.Properties()));
 
     // No item for MACHINE_PISTON_HEAD -- it is not player-placeable.
 
     public static final RegistryObject<Item> MACHINE_BRACE = ITEMS.register("machine_brace",
-            () -> new BlockItem(ModBlocks.MACHINE_BRACE.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_BRACE.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_STORAGE = ITEMS.register("machine_storage",
-            () -> new BlockItem(ModBlocks.MACHINE_STORAGE.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_STORAGE.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_SEAT = ITEMS.register("machine_seat",
-            () -> new BlockItem(ModBlocks.MACHINE_SEAT.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_SEAT.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_DRILL = ITEMS.register("machine_drill",
-            () -> new BlockItem(ModBlocks.MACHINE_DRILL.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_DRILL.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_REPEATER = ITEMS.register("machine_repeater",
-            () -> new BlockItem(ModBlocks.MACHINE_REPEATER.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_REPEATER.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_TOGGLE = ITEMS.register("machine_toggle",
-            () -> new BlockItem(ModBlocks.MACHINE_TOGGLE.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_TOGGLE.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_TRANSFORMER = ITEMS.register("machine_transformer",
-            () -> new BlockItem(ModBlocks.MACHINE_TRANSFORMER.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_TRANSFORMER.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_TIMER = ITEMS.register("machine_timer",
-            () -> new BlockItem(ModBlocks.MACHINE_TIMER.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_TIMER.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_ENGINE = ITEMS.register("machine_engine",
-            () -> new BlockItem(ModBlocks.MACHINE_ENGINE.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_ENGINE.get(), new Item.Properties()));
 
+    public static final RegistryObject<Item> MACHINE_COUNTER = ITEMS.register("machine_counter",
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_COUNTER.get(), new Item.Properties()));
     public static final RegistryObject<Item> MACHINE_PULSER = ITEMS.register("machine_pulser",
-            () -> new BlockItem(ModBlocks.MACHINE_PULSER.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_PULSER.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_SLIME_GRABBER = ITEMS.register("machine_slime_grabber",
-            () -> new BlockItem(ModBlocks.MACHINE_SLIME_GRABBER.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_SLIME_GRABBER.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_HONEY_GRABBER = ITEMS.register("machine_honey_grabber",
-            () -> new BlockItem(ModBlocks.MACHINE_HONEY_GRABBER.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_HONEY_GRABBER.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> MACHINE_TRANSMITTER = ITEMS.register("machine_transmitter",
-            () -> new BlockItem(ModBlocks.MACHINE_TRANSMITTER.get(), new Item.Properties()));
+            () -> new com.ideomancer.ideomod.item.ContentsBlockItem(ModBlocks.MACHINE_TRANSMITTER.get(), new Item.Properties()));
 
     public static final RegistryObject<Item> REDSTONE_ROD = ITEMS.register("redstone_rod",
             () -> new RedstoneRodItem(new Item.Properties().stacksTo(1)));

@@ -59,7 +59,7 @@ public class MachineToggleBlock extends AbstractMachineBlock {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MachineToggleBlock.class);
 
-    public static final BooleanProperty POWERED = BooleanProperty.create("powered");
+    public static final BooleanProperty POWERED = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
     public static final EnumProperty<InputFace> INPUT_FACE = EnumProperty.create("input_face", InputFace.class);
 
     /**
@@ -69,7 +69,7 @@ public class MachineToggleBlock extends AbstractMachineBlock {
      * allowing other instances of this class to output normally through solid
      * blocks. Passed to MachineRedstoneHelper for vanilla signal reads.
      *
-     * FIX 2026-03-29: Changed from ThreadLocal<Boolean> to ThreadLocal<BlockPos>
+     * Changed from ThreadLocal<Boolean> to ThreadLocal<BlockPos>
      * to allow same-type machine blocks to power each other through solid blocks.
      */
     static final ThreadLocal<BlockPos> shouldSignal = ThreadLocal.withInitial(() -> null);
@@ -186,7 +186,7 @@ public class MachineToggleBlock extends AbstractMachineBlock {
     // ==================== neighborChanged ====================
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block sourceBlock, BlockPos sourcePos, boolean movedByPiston) {
         if (level.isClientSide()) return;
         if (pos.equals(updatingPos.get())) return;
@@ -194,9 +194,6 @@ public class MachineToggleBlock extends AbstractMachineBlock {
 
         BlockEntity be = level.getBlockEntity(pos);
         if (!(be instanceof MachineFrameBlockEntity machineBE)) return;
-
-        // Suppress edge detection during piston settlement window
-        if (machineBE.isPistonSettling()) return;
 
         boolean currentlyPowered = state.getValue(POWERED);
 
@@ -279,32 +276,6 @@ public class MachineToggleBlock extends AbstractMachineBlock {
         BlockEntity be = level.getBlockEntity(pos);
         if (!(be instanceof MachineFrameBlockEntity machineBE)) return;
 
-        // Piston settlement: clear the flag and re-snapshot signal state
-        // so the edge detector is correctly armed after all blocks settle.
-        if (machineBE.isPistonSettling()) {
-            machineBE.setPistonSettling(false);
-            boolean isPowered = state.getValue(POWERED);
-            Direction inputFace = machineBE.getInputFace();
-            if (isPowered && inputFace != null) {
-                int inputSignal = MachineRedstoneHelper.getIncomingSignalFromFace(
-                        level, pos, inputFace, shouldSignal);
-                machineBE.setInputWasLow(inputSignal <= 0);
-            } else if (!isPowered) {
-                int[] scan = MachineRedstoneHelper.scanAllFaces(level, pos, shouldSignal);
-                if (scan[0] > 0 && scan[1] >= 0) {
-                    machineBE.setInputFace(Direction.values()[scan[1]]);
-                    machineBE.setInputWasLow(false);
-                } else {
-                    machineBE.setInputWasLow(true);
-                }
-            }
-            LOGGER.debug("[TOGGLE] piston settled at {}, POWERED={}, inputWasLow={}",
-                    pos, isPowered, machineBE.isInputWasLow());
-            // A rising edge that arrived just before the move still flips it, now the group has landed.
-            if (machineBE.getPendingEdge() != null) level.scheduleTick(pos, this, 1, TickPriority.HIGH);
-            return;
-        }
-
         boolean wasPowered = state.getValue(POWERED);
 
         if (!wasPowered) {
@@ -320,7 +291,7 @@ public class MachineToggleBlock extends AbstractMachineBlock {
                 machineBE.setInputFace(edge);
             }
 
-            // FIX 2026-03-31e: After piston movement, a toggle with cleared
+            // After piston movement, a toggle with cleared
             // inputFace has null. Scan all faces to recover the input direction.
             // In normal gameplay this is unreachable because neighborChanged
             // always sets inputFace before scheduling tick().
@@ -349,7 +320,7 @@ public class MachineToggleBlock extends AbstractMachineBlock {
                                 .setValue(POWERED, true)
                                 .setValue(INPUT_FACE, inputFaceEnum), 3);
 
-                        // FIX 2026-03-29: Notify neighbors of adjacent blocks so power
+                        // Notify neighbors of adjacent blocks so power
                         // propagates through solid blocks (like vanilla repeaters do).
                         for (Direction dir : Direction.values()) {
                             level.updateNeighborsAt(pos.relative(dir), this);
@@ -387,7 +358,7 @@ public class MachineToggleBlock extends AbstractMachineBlock {
                         .setValue(POWERED, false)
                         .setValue(INPUT_FACE, faceEnum), 3);
 
-                // FIX 2026-03-29: Notify neighbors of adjacent blocks so power
+                // Notify neighbors of adjacent blocks so power
                 // propagates through solid blocks (like vanilla repeaters do).
                 for (Direction dir : Direction.values()) {
                     level.updateNeighborsAt(pos.relative(dir), this);
@@ -403,17 +374,11 @@ public class MachineToggleBlock extends AbstractMachineBlock {
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos,
                          BlockState oldState, boolean movedByPiston) {
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
         if (!oldState.is(state.getBlock()) && !level.isClientSide()) {
-            if (movedByPiston) {
-                // Piston placement: suppress edge detection for 1 tick while
-                // the rest of the push group settles. The BE's inputWasLow and
-                // inputFace are already restored from movement data.
-                BlockEntity be = level.getBlockEntity(pos);
-                if (be instanceof MachineFrameBlockEntity machineBE) {
-                    machineBE.setPistonSettling(true);
-                }
-                level.scheduleTick(pos, this, 1, TickPriority.HIGH);
-            } else {
+            // Set down by a piston: nothing here. Its input side and armed flag come back with its
+            // saved data, and MachineLanding has it look at its input once the whole group is down.
+            if (!movedByPiston) {
                 // Normal placement: absorb any pre-existing signal silently.
                 BlockEntity be = level.getBlockEntity(pos);
                 if (be instanceof MachineFrameBlockEntity machineBE) {
@@ -443,7 +408,7 @@ public class MachineToggleBlock extends AbstractMachineBlock {
                           BlockState newState, boolean movedByPiston) {
         if (!state.is(newState.getBlock())) {
             super.onRemove(state, level, pos, newState, movedByPiston);
-            // FIX 2026-03-29: Added !movedByPiston guard. During piston movement,
+            // Added !movedByPiston guard. During piston movement,
             // blocks are temporarily removed — firing neighbor updates here would
             // cause unnecessary redstone recalculations mid-move.
             if (!level.isClientSide() && !movedByPiston && state.getValue(POWERED)) {

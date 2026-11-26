@@ -42,6 +42,51 @@ public class MovingBlockEntityData {
 
     private static final Map<String, CompoundTag> pendingData = new ConcurrentHashMap<>();
 
+    /** The destination a moving block is being put down at right now, on this thread (set by the piston mixin). */
+    private static final ThreadLocal<BlockPos> LANDING = new ThreadLocal<>();
+
+    /** Called as a moving block starts its tick: it may land in it. Nested landings keep the outer one. */
+    public static void beginLanding(BlockPos pos) {
+        if (LANDING.get() == null) LANDING.set(pos.immutable());
+    }
+
+    /** Per world: the game time a moving block (any block, not only machines) last landed at each position. */
+    private static final Map<net.minecraft.world.level.Level, Map<Long, Long>> LANDED = new java.util.WeakHashMap<>();
+
+    /** Called when a moving block has been put down at {@code pos} (server only). */
+    public static void markLanded(net.minecraft.world.level.Level level, BlockPos pos) {
+        Map<Long, Long> landed = LANDED.computeIfAbsent(level, l -> new java.util.HashMap<>());
+        long now = level.getGameTime();
+        if (landed.size() > 4096) landed.values().removeIf(t -> now - t > 4);
+        landed.put(pos.asLong(), now);
+    }
+
+    /**
+     * True if the block at {@code pos} came there by a piston move in the last {@code ticks} ticks, or is
+     * being put down there right now. Lets a block that just landed tell a neighbour that moved with it
+     * (part of the same machine) from one that was standing there already.
+     */
+    public static boolean movedWithin(net.minecraft.world.level.Level level, BlockPos pos, int ticks) {
+        if (pos.equals(LANDING.get())) return true;
+        Map<Long, Long> landed = LANDED.get(level);
+        Long t = landed == null ? null : landed.get(pos.asLong());
+        return t != null && level.getGameTime() - t <= ticks;
+    }
+
+    /** Called as that tick ends, landed or not. */
+    public static void endLanding(BlockPos pos) {
+        if (pos.equals(LANDING.get())) LANDING.remove();
+    }
+
+    /**
+     * True while a piston is putting a block down at {@code pos} and has not yet handed back its
+     * saved data. Only then: data left behind by a move that never landed (a moving block replaced
+     * by a command, say) does not count, or the block later placed there would read as silent.
+     */
+    public static boolean isLanding(String dimensionKey, BlockPos pos) {
+        return pos.equals(LANDING.get()) && pendingData.containsKey(makeKey(dimensionKey, pos));
+    }
+
     public static void store(String dimensionKey, BlockPos destPos, CompoundTag data) {
         String key = makeKey(dimensionKey, destPos);
         pendingData.put(key, data);
@@ -66,6 +111,47 @@ public class MovingBlockEntityData {
     /** The data waiting for this destination, without consuming it (for saving the moving block). */
     public static CompoundTag peek(String dimensionKey, BlockPos pos) {
         return pendingData.get(makeKey(dimensionKey, pos));
+    }
+
+    /**
+     * For a block's getDrops: what the block carries when it is destroyed WHILE A PISTON IS MOVING
+     * IT, as a block entity of the block's own kind with the carried data loaded into it. Null
+     * when the block is not in mid-move (the usual case) or carries nothing.
+     *
+     * A moving block is a vanilla moving-piston block. When that is destroyed (an explosion, a
+     * mob that breaks blocks, "/setblock ... destroy") vanilla asks the moved block's state for
+     * its drops and hands it the MOVING block's block entity. Our blocks looked for their own
+     * block entity there, found none, and dropped as if empty; what they carried was thrown away
+     * a moment later (the moving block's removal "lands" it, and there is no block left to give
+     * the data to). Found by review, 2026-11-26.
+     *
+     * The data is TAKEN: the waiting copy is removed and the moving block's saved copy cleared,
+     * so it can be dropped only once and cannot land in a block put there afterwards. The block
+     * entity returned is not in the world (it has no level); it exists to be read by the drop
+     * code exactly as the block's real one would be.
+     */
+    @javax.annotation.Nullable
+    public static net.minecraft.world.level.block.entity.BlockEntity takeCarriedForDrops(
+            net.minecraft.world.level.block.state.BlockState movedState,
+            net.minecraft.world.level.storage.loot.LootParams.Builder builder) {
+        net.minecraft.world.level.block.entity.BlockEntity given = builder.getOptionalParameter(
+                net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_ENTITY);
+        if (!(given instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity moving)
+                || !moving.getMovedState().is(movedState.getBlock())) return null;
+
+        net.minecraft.server.level.ServerLevel level = builder.getLevel();
+        BlockPos pos = moving.getBlockPos();
+        CompoundTag data = retrieve(level.dimension().location().toString(), pos);
+        if (given instanceof MovingDataHolder holder) {
+            if (data == null) data = holder.ideomod$getSavedMoveData();
+            holder.ideomod$clearSavedMoveData();
+        }
+        if (data == null || !(movedState.getBlock() instanceof net.minecraft.world.level.block.EntityBlock entityBlock)) return null;
+
+        net.minecraft.world.level.block.entity.BlockEntity carried = entityBlock.newBlockEntity(pos, movedState);
+        if (!(carried instanceof IPistonMovable movable)) return null;
+        movable.loadMovementData(data);
+        return carried;
     }
 
     /**

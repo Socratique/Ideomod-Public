@@ -120,7 +120,7 @@ public class MachinePistonBlock extends AbstractMachineBlock {
     private static final ThreadLocal<Boolean> isProcessing = ThreadLocal.withInitial(() -> false);
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block neighborBlock, BlockPos neighborPos, boolean movedByPiston) {
         if (level.isClientSide()) return;
         if (isProcessing.get()) return;

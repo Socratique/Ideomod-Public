@@ -56,7 +56,7 @@ public class MachineTimerBlock extends AbstractMachineBlock {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MachineTimerBlock.class);
 
-    public static final BooleanProperty POWERED = BooleanProperty.create("powered");
+    public static final BooleanProperty POWERED = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
 
     /**
      * Suppresses both isSignalSource and getDirectSignal during our own scan.
@@ -65,7 +65,7 @@ public class MachineTimerBlock extends AbstractMachineBlock {
      */
     /**
      * Position-based anti-feedback. See MachineRepeaterBlock for full Javadoc.
-     * FIX 2026-03-29: Changed from Boolean to BlockPos for same-type power through solid blocks.
+     * Changed from Boolean to BlockPos for same-type power through solid blocks.
      */
     static final ThreadLocal<BlockPos> shouldSignal = ThreadLocal.withInitial(() -> null);
 
@@ -126,6 +126,9 @@ public class MachineTimerBlock extends AbstractMachineBlock {
             BlockEntity be = realLevel.getBlockEntity(pos);
             if (be instanceof MachineFrameBlockEntity machineBE) {
                 Direction inputFace = machineBE.getInputFace();
+                // Just landed from a piston move, saved data (input side included) not back yet: silent,
+                // or it would light every side for that moment and fire the block behind it.
+                if (inputFace == null && machineBE.isLanding()) return 0;
                 if (inputFace != null && direction == inputFace.getOpposite()) {
                     return 0;
                 }
@@ -144,7 +147,7 @@ public class MachineTimerBlock extends AbstractMachineBlock {
     // ==================== neighborChanged ====================
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block sourceBlock, BlockPos sourcePos, boolean movedByPiston) {
         if (level.isClientSide()) return;
         if (pos.equals(updatingPos.get())) return;
@@ -247,7 +250,7 @@ public class MachineTimerBlock extends AbstractMachineBlock {
                 machineBE.setInputFace(edge);
             }
 
-            // FIX 2026-03-31e: After piston movement, a timer that expired
+            // After piston movement, a timer that expired
             // "clean" has inputFace=null. Scan all faces to recover the input
             // direction. In normal gameplay this is unreachable because
             // neighborChanged always sets inputFace before scheduling tick().
@@ -263,7 +266,12 @@ public class MachineTimerBlock extends AbstractMachineBlock {
             if (currentInput != null) {
                 int inputSignal = MachineRedstoneHelper.getIncomingSignalFromFace(level, pos, currentInput, shouldSignal);
 
-                if (inputSignal > 0 || edge != null) {
+                // With no edge seen, a lit input turns it on, unless this block and the block feeding it
+                // have just landed together: a steady source that is part of the same moving machine is
+                // not a new signal. (Moving up to a source that was standing there still fires it.)
+                boolean movedWithItsSource = machineBE.landedWithin(2)
+                        && com.ideomancer.ideomod.block.movement.MovingBlockEntityData.movedWithin(level, pos.relative(currentInput), 2);
+                if (edge != null || (inputSignal > 0 && !movedWithItsSource)) {
                     // Start the timer
                     int duration = machineBE.getTimerDuration();
                     machineBE.setTimerTicksRemaining(duration);
@@ -275,7 +283,7 @@ public class MachineTimerBlock extends AbstractMachineBlock {
                     try {
                         level.setBlock(pos, state.setValue(POWERED, true), 3);
 
-                        // FIX 2026-03-29: Notify neighbors of adjacent blocks so power
+                        // Notify neighbors of adjacent blocks so power
                         // propagates through solid blocks (like vanilla repeaters do).
                         for (Direction dir : Direction.values()) {
                             level.updateNeighborsAt(pos.relative(dir), this);
@@ -320,7 +328,7 @@ public class MachineTimerBlock extends AbstractMachineBlock {
                 try {
                     level.setBlock(pos, state.setValue(POWERED, false), 3);
 
-                    // FIX 2026-03-29: Notify neighbors of adjacent blocks so power
+                    // Notify neighbors of adjacent blocks so power
                     // propagates through solid blocks (like vanilla repeaters do).
                     for (Direction dir : Direction.values()) {
                         level.updateNeighborsAt(pos.relative(dir), this);
@@ -342,7 +350,8 @@ public class MachineTimerBlock extends AbstractMachineBlock {
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos,
                          BlockState oldState, boolean movedByPiston) {
-        // FIX 2026-03-31: Added !movedByPiston guard. During piston movement,
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
+        // Added !movedByPiston guard. During piston movement,
         // block entity data is restored via IPistonMovable.loadMovementData.
         // Running the absorption scan would overwrite that restored state.
         if (!oldState.is(state.getBlock()) && !level.isClientSide() && !movedByPiston) {
@@ -373,7 +382,7 @@ public class MachineTimerBlock extends AbstractMachineBlock {
                           BlockState newState, boolean movedByPiston) {
         if (!state.is(newState.getBlock())) {
             super.onRemove(state, level, pos, newState, movedByPiston);
-            // FIX 2026-03-29: Added !movedByPiston guard. During piston movement,
+            // Added !movedByPiston guard. During piston movement,
             // blocks are temporarily removed — firing neighbor updates here would
             // cause unnecessary redstone recalculations mid-move.
             if (!level.isClientSide() && !movedByPiston && state.getValue(POWERED)) {

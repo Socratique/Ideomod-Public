@@ -3,6 +3,7 @@ package com.ideomancer.ideomod.client.render;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
@@ -30,8 +31,10 @@ public final class MovingFrameData {
      * @param innerBlockId Registry name of the inner block (e.g. "minecraft:stone")
      * @param facing       The framed block's FACING direction (for directional inner blocks)
      * @param innerSticky  The framed block's INNER_STICKY value (for constructing correct inner state)
+     * @param innerState   For a Hollowstone: its inner block's state as it was put in. Null for a framed block.
      */
-    public record FrameTransitInfo(ResourceLocation innerBlockId, Direction facing, int innerSticky, long storedAt) {}
+    public record FrameTransitInfo(ResourceLocation innerBlockId, Direction facing, int innerSticky, long storedAt,
+                                   @Nullable BlockState innerState) {}
 
     /** Entries older than this are dropped; a piston move takes 100 ms. */
     private static final long KEEP_MS = 1000;
@@ -55,7 +58,20 @@ public final class MovingFrameData {
      */
     public static void store(BlockPos destPos, ResourceLocation innerBlockId,
                               Direction facing, int innerSticky) {
-        TRANSIT_DATA.put(destPos.immutable(), new FrameTransitInfo(innerBlockId, facing, innerSticky, System.currentTimeMillis()));
+        TRANSIT_DATA.put(destPos.immutable(), new FrameTransitInfo(innerBlockId, facing, innerSticky, System.currentTimeMillis(), null));
+    }
+
+    /**
+     * Store transit data for a Hollowstone about to enter piston transit: the state of its inner
+     * block, which the transit renderer draws as it is (facing and inner sticky are not used).
+     *
+     * @param destPos    The position where the block will arrive after the move
+     * @param innerState The inner block's state
+     */
+    public static void storeHollowstone(BlockPos destPos, BlockState innerState) {
+        TRANSIT_DATA.put(destPos.immutable(), new FrameTransitInfo(
+                net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(innerState.getBlock()),
+                Direction.NORTH, 0, System.currentTimeMillis(), innerState));
     }
 
     /**

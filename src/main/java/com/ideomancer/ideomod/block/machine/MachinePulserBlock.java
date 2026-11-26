@@ -55,7 +55,7 @@ public class MachinePulserBlock extends AbstractMachineBlock {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MachinePulserBlock.class);
 
-    public static final BooleanProperty POWERED = BooleanProperty.create("powered");
+    public static final BooleanProperty POWERED = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
 
     /**
      * Suppresses both isSignalSource and getDirectSignal during our own scan.
@@ -64,7 +64,7 @@ public class MachinePulserBlock extends AbstractMachineBlock {
      */
     /**
      * Position-based anti-feedback. See MachineRepeaterBlock for full Javadoc.
-     * FIX 2026-03-29: Changed from Boolean to BlockPos for same-type power through solid blocks.
+     * Changed from Boolean to BlockPos for same-type power through solid blocks.
      */
     static final ThreadLocal<BlockPos> shouldSignal = ThreadLocal.withInitial(() -> null);
 
@@ -119,6 +119,9 @@ public class MachinePulserBlock extends AbstractMachineBlock {
             BlockEntity be = realLevel.getBlockEntity(pos);
             if (be instanceof MachineFrameBlockEntity machineBE) {
                 Direction inputFace = machineBE.getInputFace();
+                // Just landed from a piston move, saved data (input side included) not back yet: silent,
+                // or it would light every side for that moment and fire the block behind it.
+                if (inputFace == null && machineBE.isLanding()) return 0;
                 if (inputFace != null && direction == inputFace.getOpposite()) {
                     return 0;
                 }
@@ -137,7 +140,7 @@ public class MachinePulserBlock extends AbstractMachineBlock {
     // ==================== neighborChanged ====================
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block sourceBlock, BlockPos sourcePos, boolean movedByPiston) {
         if (level.isClientSide()) return;
         if (pos.equals(updatingPos.get())) return;
@@ -195,6 +198,9 @@ public class MachinePulserBlock extends AbstractMachineBlock {
 
                 // Genuine rising edge — schedule turn on.
                 machineBE.setInputFace(bestFace);
+                // An edge from a real signal change counts even if its pulse is short; a neighbour that was
+                // already on before a piston move and lands on again is not a new edge (see isGhostEdge).
+                if (!movedByPiston && !MachineFrameBlockEntity.isGhostEdge(level, pos, bestFace)) machineBE.setPendingEdge(bestFace);
                 if (!level.getBlockTicks().willTickThisTick(pos, this)) {
                     level.scheduleTick(pos, this, 2, TickPriority.HIGH);
                 }
@@ -226,8 +232,16 @@ public class MachinePulserBlock extends AbstractMachineBlock {
         if (!wasPowered) {
             // UNPOWERED → check if we should turn ON and start pulse.
             Direction currentInput = machineBE.getInputFace();
+            // A rising edge seen since the last tick counts even if its pulse is already over
+            // (until 2026-11-18 a pulse shorter than the 2-tick delay was ignored).
+            Direction edge = machineBE.getPendingEdge();
+            machineBE.setPendingEdge(null);
+            if (currentInput == null && edge != null) {
+                currentInput = edge;
+                machineBE.setInputFace(edge);
+            }
 
-            // FIX 2026-03-31d: After piston movement, a pulser that expired
+            // After piston movement, a pulser that expired
             // "clean" (signal gone at expiry) has inputFace=null. Without a
             // scan, it sits idle even though a powered neighbor is adjacent.
             // Do a full face scan to recover the input direction.  In normal
@@ -245,11 +259,26 @@ public class MachinePulserBlock extends AbstractMachineBlock {
             if (currentInput != null) {
                 int inputSignal = MachineRedstoneHelper.getIncomingSignalFromFace(level, pos, currentInput, shouldSignal);
 
-                if (inputSignal > 0) {
+                // With no edge seen, a lit input turns it on, unless this block and the block feeding it
+                // have just landed together: a steady source that is part of the same moving machine is
+                // not a new signal. (Moving up to a source that was standing there still fires it.)
+                boolean movedWithItsSource = machineBE.landedWithin(2)
+                        && com.ideomancer.ideomod.block.movement.MovingBlockEntityData.movedWithin(level, pos.relative(currentInput), 2);
+                boolean risingEdge = edge != null || (inputSignal > 0 && !movedWithItsSource);
+
+                if (risingEdge && !shouldFire(machineBE)) {
+                    // A subclass (the Counter) took this edge without firing: absorb it, so the next
+                    // one needs the signal to drop and rise again. (A short pulse that is already
+                    // over counts as an edge too, and leaves it armed.)
+                    machineBE.setInputWasLow(inputSignal <= 0);
+                    return;
+                }
+
+                if (risingEdge) {
                     // Start the pulse — read duration from config
                     int duration = IdeomodConfig.getPulserPulseDuration();
                     machineBE.setPulserTicksRemaining(duration);
-                    machineBE.setInputWasLow(false);
+                    machineBE.setInputWasLow(inputSignal <= 0);  // pulse already gone: armed for the next
 
                     LOGGER.debug("[PULSER] ON at {} input={} duration={}", pos, currentInput, duration);
 
@@ -257,7 +286,7 @@ public class MachinePulserBlock extends AbstractMachineBlock {
                     try {
                         level.setBlock(pos, state.setValue(POWERED, true), 3);
 
-                        // FIX 2026-03-29: Notify neighbors of adjacent blocks so power
+                        // Notify neighbors of adjacent blocks so power
                         // propagates through solid blocks (like vanilla repeaters do).
                         for (Direction dir : Direction.values()) {
                             level.updateNeighborsAt(pos.relative(dir), this);
@@ -302,7 +331,7 @@ public class MachinePulserBlock extends AbstractMachineBlock {
                 try {
                     level.setBlock(pos, state.setValue(POWERED, false), 3);
 
-                    // FIX 2026-03-29: Notify neighbors of adjacent blocks so power
+                    // Notify neighbors of adjacent blocks so power
                     // propagates through solid blocks (like vanilla repeaters do).
                     for (Direction dir : Direction.values()) {
                         level.updateNeighborsAt(pos.relative(dir), this);
@@ -319,12 +348,21 @@ public class MachinePulserBlock extends AbstractMachineBlock {
         }
     }
 
+    /**
+     * Called on each rising edge, just before the pulse starts. The Pulser always fires;
+     * the Counter fires only on every Nth edge.
+     */
+    protected boolean shouldFire(MachineFrameBlockEntity machineBE) {
+        return true;
+    }
+
     // ==================== Lifecycle ====================
 
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos,
                          BlockState oldState, boolean movedByPiston) {
-        // FIX 2026-03-31: Added !movedByPiston guard. During piston movement,
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
+        // Added !movedByPiston guard. During piston movement,
         // block entity data (inputFace, inputWasLow, pulserTicksRemaining) is
         // restored via IPistonMovable.loadMovementData. Running the absorption
         // scan here would overwrite that restored state. onMovementRestored
@@ -357,7 +395,7 @@ public class MachinePulserBlock extends AbstractMachineBlock {
                           BlockState newState, boolean movedByPiston) {
         if (!state.is(newState.getBlock())) {
             super.onRemove(state, level, pos, newState, movedByPiston);
-            // FIX 2026-03-29: Added !movedByPiston guard. During piston movement,
+            // Added !movedByPiston guard. During piston movement,
             // blocks are temporarily removed — firing neighbor updates here would
             // cause unnecessary redstone recalculations mid-move.
             if (!level.isClientSide() && !movedByPiston && state.getValue(POWERED)) {

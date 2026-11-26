@@ -58,7 +58,7 @@ public class MachineConductorBlock extends AbstractMachineBlock {
     private static final Logger LOGGER = LoggerFactory.getLogger(MachineConductorBlock.class);
 
     /** Redstone signal strength, 0-15. Exposed to vanilla redstone system. */
-    public static final IntegerProperty POWER = IntegerProperty.create("power", 0, 15);
+    public static final IntegerProperty POWER = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWER;
 
     /**
      * When false, getDirectSignal() returns 0. Used during our own power scan
@@ -83,7 +83,7 @@ public class MachineConductorBlock extends AbstractMachineBlock {
      * how vanilla redstone dust works (all dust shares one block instance
      * so shouldSignal suppresses ALL dust during any dust scan).
      *
-     * FIX 2026-03-29: Changed from ThreadLocal<Boolean> to ThreadLocal<BlockPos>
+     * Changed from ThreadLocal<Boolean> to ThreadLocal<BlockPos>
      * to match the new type used by MachineRedstoneHelper. Conductor keeps
      * class-wide suppression (null-check) unlike device blocks (pos-check).
      */
@@ -96,7 +96,7 @@ public class MachineConductorBlock extends AbstractMachineBlock {
      * dust hides its own: a solid block a Conductor powers can still drive a
      * lamp, piston or repeater, but dust on the far side of it stays dark.
      *
-     * FIX 2026-10-22 (Known Issue #3): dust used to read a Conductor's strong
+     * dust used to read a Conductor's strong
      * power through a solid block, which dust never does from other dust.
      */
     private static final ThreadLocal<Boolean> dustScanning = ThreadLocal.withInitial(() -> false);
@@ -316,7 +316,7 @@ public class MachineConductorBlock extends AbstractMachineBlock {
      * the standard FrameActivation recalculation.
      */
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos, Block sourceBlock,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos, Block sourceBlock,
                                  BlockPos sourcePos, boolean movedByPiston) {
         if (!level.isClientSide()) {
             updatePowerStrength(level, pos, state);
@@ -330,7 +330,8 @@ public class MachineConductorBlock extends AbstractMachineBlock {
      */
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
-        // FIX 2026-03-31: Added !movedByPiston guard. During piston movement,
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
+        // Added !movedByPiston guard. During piston movement,
         // block entity data is restored via IPistonMovable.loadMovementData.
         // onMovementRestored handles rescheduling evaluation.
         if (!oldState.is(state.getBlock()) && !level.isClientSide() && !movedByPiston) {
@@ -354,7 +355,7 @@ public class MachineConductorBlock extends AbstractMachineBlock {
         if (!state.is(newState.getBlock())) {
             super.onRemove(state, level, pos, newState, movedByPiston);
 
-            // FIX 2026-03-29: Added !movedByPiston guard. During piston movement,
+            // Added !movedByPiston guard. During piston movement,
             // blocks are temporarily removed — firing neighbor updates here would
             // cause unnecessary redstone recalculations mid-move.
             if (!level.isClientSide() && !movedByPiston) {

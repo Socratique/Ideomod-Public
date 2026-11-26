@@ -410,7 +410,7 @@ public class MachineEngineBlockEntity extends MachineFrameBlockEntity {
         super.load(tag);
         if (tag.contains(TAG_FUEL_ITEM)) {
             this.fuelItem = ItemStack.of(tag.getCompound(TAG_FUEL_ITEM));
-        } else {
+        } else if (!this.readingClientUpdate) { // the update clients get leaves the fuel out
             this.fuelItem = ItemStack.EMPTY;
         }
         this.litTime = tag.getInt(TAG_LIT_TIME);
@@ -430,9 +430,7 @@ public class MachineEngineBlockEntity extends MachineFrameBlockEntity {
     @Override
     public CompoundTag getUpdateTag() {
         CompoundTag tag = super.getUpdateTag();
-        if (!this.fuelItem.isEmpty()) {
-            tag.put(TAG_FUEL_ITEM, this.fuelItem.save(new CompoundTag()));
-        }
+        // The fuel is not sent: nothing draws it, and the open GUI gets the slot from the menu.
         tag.putInt(TAG_LIT_TIME, this.litTime);
         tag.putInt(TAG_LIT_DURATION, this.litDuration);
         tag.putInt(TAG_PULSE_INTERVAL, this.pulseInterval);

@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "powered=false": {
+      "model": "ideomod:block/machine_counter"
+    },
+    "powered=true": {
+      "model": "ideomod:block/machine_counter"
+    }
+  }
+}

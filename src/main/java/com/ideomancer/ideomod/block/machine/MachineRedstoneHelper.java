@@ -84,7 +84,7 @@ public final class MachineRedstoneHelper {
         }
 
         // --- Transmitter: its real output is in the block entity, which getSignal reads;
-        // getRedstoneOutput() is only a rough on/off (fixed 2026-10-25: a receiver read
+        // getRedstoneOutput() is only a rough on/off (a receiver read
         // as 1 lost the strongest-face contest to almost any other input). No decay.
         if (neighborBlock instanceof MachineTransmitterBlock) {
             return neighborState.getSignal(level, neighborPos, face);
@@ -102,6 +102,13 @@ public final class MachineRedstoneHelper {
                 Direction neighborInputFace = getNeighborInputFace(level, neighborPos, neighborState);
                 if (neighborInputFace != null && neighborInputFace == face.getOpposite()) {
                     return 0; // We're on their input face — they don't output toward us
+                }
+                // Just set down by a piston, its saved data (input side included) not back yet: it would
+                // seem to output on every side, and a Pulser behind it in a moving ring fired backwards.
+                if (neighborInputFace == null && !(neighborBlock instanceof MachineToggleBlock)
+                        && level.getBlockEntity(neighborPos) instanceof MachineFrameBlockEntity nMachine
+                        && nMachine.isLanding()) {
+                    return 0;
                 }
                 return output;
             }

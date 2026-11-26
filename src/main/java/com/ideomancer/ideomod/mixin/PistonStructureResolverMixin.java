@@ -179,7 +179,9 @@ public abstract class PistonStructureResolverMixin {
         // --- Feature 5: Framed block immovable inner check (ALL phases) ---
         {
             BlockState targetState = this.level.getBlockState(pos);
-            boolean isFramedImmovable = !targetState.isAir() && ideomod$isFramedBlockWithImmovableInner(targetState, pos);
+            // (a Hollowstone holding such a block counts the same: HollowstoneBlock.hasImmovableInner)
+            boolean isFramedImmovable = !targetState.isAir() && (ideomod$isFramedBlockWithImmovableInner(targetState, pos)
+                    || com.ideomancer.ideomod.block.HollowstoneBlock.hasImmovableInner(targetState, this.level, pos));
             if (isFramedImmovable) {
                 cir.setReturnValue(false);
                 return;
@@ -327,7 +329,9 @@ public abstract class PistonStructureResolverMixin {
         int radius = IdeomodConfig.getSympatheticRadius();
 
         java.util.Map<String, java.util.Set<BlockPos>> channelResults =
-                MovementScanHelper.scanAllChannels(level, new java.util.HashSet<>(this.toPush), radius);
+                MovementScanHelper.scanAllChannels(level, new java.util.LinkedHashSet<>(this.toPush), radius,
+                        // past the push limit a linked block is left behind anyway: no need to look further
+                        this.toPush.size() + ideomod$calculatePushLimit());
 
         boolean addedAny = false;
 
@@ -349,7 +353,7 @@ public abstract class PistonStructureResolverMixin {
                         // along cardinal directions), so exactly one axis will differ.
                         Direction linkDir = ideomod$getAxisDirection(sourcePos, checkPos);
                         if (linkDir != null) {
-                            // Push limit (the Ideomancer, 2026-10-25): a linked block that would itself
+                            // Push limit: a linked block that would itself
                             // take the move over the limit is left behind, and the rest of the
                             // move goes ahead. But once it joins, whatever it pushes or pulls
                             // must fit: if vanilla refuses its line (over the limit, or blocked)

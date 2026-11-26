@@ -3,8 +3,6 @@ package com.ideomancer.ideomod.block.machine;
 import com.ideomancer.ideomod.block.OddSlimeBlock;
 import com.ideomancer.ideomod.block.frame.FrameActivation;
 import net.minecraft.core.BlockPos;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -13,7 +11,6 @@ import net.minecraft.world.level.block.SlimeBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
-import net.minecraft.world.ticks.TickPriority;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,7 +45,7 @@ public class MachineGrabberBlock extends AbstractMachineBlock {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MachineGrabberBlock.class);
 
-    public static final BooleanProperty POWERED = BooleanProperty.create("powered");
+    public static final BooleanProperty POWERED = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
 
     /**
      * Identifies which sticky type this grabber emulates when powered.
@@ -133,19 +130,13 @@ public class MachineGrabberBlock extends AbstractMachineBlock {
      * No output means no feedback loop — no anti-feedback needed.
      */
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block sourceBlock, BlockPos sourcePos, boolean movedByPiston) {
         if (level.isClientSide()) return;
 
         if (level.getBlockEntity(pos) instanceof MachineFrameBlockEntity be) {
-            // Suppress edge detection during the 1-tick piston settlement
-            // window. All blocks in a push group are placed sequentially,
-            // so some neighbors may be missing temporarily. Without this
-            // guard, the grabber sees a spurious signal drop (transmitter
-            // not placed yet) followed by a rise (transmitter placed),
-            // which falsely triggers a toggle.
-            if (be.isPistonSettling()) return;
-
+            // (While the blocks of a push group are being set down one by one, a neighbour may be
+            // missing for a moment; MachineLanding keeps neighbour changes away until all are down.)
             boolean hasSignal = level.hasNeighborSignal(pos);
 
             if (hasSignal && be.isInputWasLow()) {
@@ -163,42 +154,16 @@ public class MachineGrabberBlock extends AbstractMachineBlock {
         FrameActivation.markDirty(level, pos);
     }
 
-    // ==================== Tick (piston settlement) ====================
-
-    /**
-     * Called 1 tick after piston placement to end the settlement window.
-     * Clears the pistonSettling flag and re-snapshots the signal state
-     * so the edge detector is correctly armed for future changes.
-     */
-    @Override
-    public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        if (level.getBlockEntity(pos) instanceof MachineFrameBlockEntity be) {
-            if (be.isPistonSettling()) {
-                be.setPistonSettling(false);
-                // Re-snapshot signal now that all blocks have settled
-                boolean hasSignal = level.hasNeighborSignal(pos);
-                be.setInputWasLow(!hasSignal);
-                LOGGER.debug("[GRABBER] {} at {} piston settled, signal={}, inputWasLow={}",
-                        grabberType, pos, hasSignal, !hasSignal);
-            }
-        }
-    }
-
     // ==================== Lifecycle ====================
 
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos,
                          BlockState oldState, boolean movedByPiston) {
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
         if (!level.isClientSide() && !state.is(oldState.getBlock())) {
-            if (movedByPiston) {
-                // Piston placement: suppress edge detection for 1 tick while
-                // the rest of the push group settles. The BE's inputWasLow is
-                // already restored from movement data — don't overwrite it.
-                if (level.getBlockEntity(pos) instanceof MachineFrameBlockEntity be) {
-                    be.setPistonSettling(true);
-                }
-                level.scheduleTick(pos, this, 1, TickPriority.HIGH);
-            } else {
+            // Set down by a piston: nothing here. Its armed flag comes back with its saved data, and
+            // MachineLanding has it look at its input once the whole group is down.
+            if (!movedByPiston) {
                 // Normal placement: snapshot current signal — don't toggle.
                 // If placed into active signal, mark inputWasLow=false so
                 // the signal must drop and rise before the first toggle fires.

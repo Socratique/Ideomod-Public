@@ -114,6 +114,8 @@ minecraft {
         // By default, the server will crash when no gametests are provided.
         // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
+            // Its own folder, with the world wiped before every run (see below).
+            workingDirectory project.file('run-gametest')
             property 'forge.enabledGameTestNamespaces', mod_id
         }
 
@@ -124,6 +126,15 @@ minecraft {
             // Specify the modid for data generation, where to output the resulting resource, and where to look for existing resources.
             args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
         }
+    }
+}
+
+// Every game test run starts from an empty world. Tests are laid out on a grid in the order they
+// are listed, so adding a test moves the ones after it; anything an earlier run left standing at
+// the old spots (portals keep their addresses) would still be in a kept world and fail the new run.
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    doFirst {
+        delete file('run-gametest/world')
     }
 }
 

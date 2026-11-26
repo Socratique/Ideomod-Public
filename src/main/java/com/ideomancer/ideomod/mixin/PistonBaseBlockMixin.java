@@ -88,7 +88,8 @@ import java.util.Set;
  * the framed version should also be immovable. Uses the
  * ideomod:immovable_when_framed tag for data-driven extensibility
  * (Audit item #20), plus the destroySpeed == -1 fallback for
- * bedrock-type blocks.
+ * bedrock-type blocks. A Hollowstone holding such a block follows the same
+ * rule (HollowstoneBlock.hasImmovableInner).
  *
  * FEATURE 5: MACHINE PISTON IMMOVABILITY (isPushable)
  * ====================================================
@@ -203,6 +204,13 @@ public abstract class PistonBaseBlockMixin {
                         pos, be != null ? be.getClass().getSimpleName() : "null",
                         be instanceof FramedBlockEntity fbe2 ? fbe2.hasInnerBlock() : "N/A");
             }
+        }
+
+        // --- Feature 4 for Hollowstone: the same rule for the block it holds ---
+        // (also before Feature 1: HollowstoneBlockEntity is IPistonMovable too)
+        if (com.ideomancer.ideomod.block.HollowstoneBlock.hasImmovableInner(blockState, level, pos)) {
+            cir.setReturnValue(false);
+            return;
         }
 
         // --- Feature 1: Allow IPistonMovable block entities ---

@@ -60,6 +60,9 @@ public enum MachineType {
     /** Machine Pulser -- single-shot redstone pulse. */
     PULSER,
 
+    /** Machine Counter -- one output pulse every N input pulses (Note Block). */
+    COUNTER,
+
     /** Machine Toggle -- flip-flop redstone switch. */
     TOGGLE,
 

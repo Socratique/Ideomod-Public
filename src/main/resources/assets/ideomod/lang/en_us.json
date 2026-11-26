@@ -1,4 +1,6 @@
 {
+  "block.ideomod.placer": "Placer",
+  "container.ideomod.placer": "Placer",
   "block.ideomod.oddstone": "Oddstone",
   "block.ideomod.machine_block": "Machine Base",
   "block.ideomod.oddstone_portal": "Oddstone Portal",
@@ -34,6 +36,7 @@
   "block.ideomod.machine_timer": "Machine Timer",
   "block.ideomod.machine_engine": "Machine Engine",
   "block.ideomod.machine_pulser": "Machine Pulser",
+  "block.ideomod.machine_counter": "Machine Counter",
   "block.ideomod.machine_slime_grabber": "Machine Slime Grabber",
   "block.ideomod.machine_honey_grabber": "Machine Honey Grabber",
   "block.ideomod.machine_transmitter": "Machine Transmitter",
@@ -49,10 +52,11 @@
   "block.ideomod.oddstone_brick_stairs": "Oddstone Brick Stairs",
   "block.ideomod.oddstone_brick_slab": "Oddstone Brick Slab",
   "block.ideomod.hollow_stone": "Hollowstone",
+  "item.ideomod.hollow_stone.filled": "Hollowstone with %s",
   "item.ideomod.hollow_stone_shard": "Hollowstone Shard",
   "item.ideomod.copper_nugget": "Copper Nugget",
-  "generator.ideomod.continents": "Continents",
   "generator.ideomod.ore_only": "Ore Only (Debug)",
   "item.ideomod.redstone_rod": "Redstone Rod",
-  "item.ideomod.structure_debug_stick": "Structure Debug Stick"
+  "item.ideomod.structure_debug_stick": "Structure Debug Stick",
+  "generator.ideomod.continents": "Continents"
 }

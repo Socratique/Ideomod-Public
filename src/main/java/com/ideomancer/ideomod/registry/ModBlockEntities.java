@@ -49,6 +49,7 @@ public class ModBlockEntities {
                             ModBlocks.MACHINE_TRANSFORMER.get(),
                             ModBlocks.MACHINE_TIMER.get(),
                             ModBlocks.MACHINE_PULSER.get(),
+                            ModBlocks.MACHINE_COUNTER.get(),
                             ModBlocks.MACHINE_SLIME_GRABBER.get(),
                             ModBlocks.MACHINE_HONEY_GRABBER.get(),
                             ModBlocks.MACHINE_TRANSMITTER.get()
@@ -110,6 +111,14 @@ public class ModBlockEntities {
                     () -> BlockEntityType.Builder.of(
                             HollowstoneBlockEntity::new,
                             ModBlocks.HOLLOW_STONE.get()
+                    ).build(null));
+
+    /** The Placer's nine slots (a dispenser-style container that survives piston moves). */
+    public static final RegistryObject<BlockEntityType<com.ideomancer.ideomod.block.PlacerBlockEntity>> PLACER =
+            BLOCK_ENTITIES.register("placer",
+                    () -> BlockEntityType.Builder.of(
+                            com.ideomancer.ideomod.block.PlacerBlockEntity::new,
+                            ModBlocks.PLACER.get()
                     ).build(null));
 
     /**

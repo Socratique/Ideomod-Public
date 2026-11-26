@@ -41,8 +41,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *    state transfer (FACING, AXIS, etc.).
  * 2. MachineGrabberBlocks — deterministic inner block (slime/honey based on
  *    GrabberType), no cache needed.
- * 3. HollowstoneBlocks — inner block from MovingFrameData cache, default state
- *    only (no directional transfer).
+ * 3. HollowstoneBlocks — inner block state from MovingFrameData cache, drawn by
+ *    HollowstoneRenderer.renderContents as it is at rest (with the dark inside of
+ *    the shell when the inner block can be seen through).
  *
  * LIGHTING:
  *   Brightest-of-neighbors at source and dest, blended by animation progress.
@@ -83,6 +84,7 @@ public abstract class PistonMovingBlockEntityRendererMixin {
 
         // Determine the inner block state to render based on the moved block type.
         BlockState innerState = null;
+        boolean hollowstone = false;
 
         if (movedBlock instanceof FramedBlock) {
             // FramedBlock: inner block from MovingFrameData cache with directional state
@@ -100,14 +102,12 @@ public abstract class PistonMovingBlockEntityRendererMixin {
                     ? Blocks.SLIME_BLOCK : Blocks.HONEY_BLOCK;
             innerState = innerBlock.defaultBlockState();
         } else if (movedBlock instanceof HollowstoneBlock) {
-            // Hollowstone: inner block from MovingFrameData cache, default state
+            // Hollowstone: inner block state from MovingFrameData cache
             BlockPos destPos = blockEntity.getBlockPos();
             MovingFrameData.FrameTransitInfo info = MovingFrameData.get(destPos);
             if (info != null) {
-                Block innerBlock = BuiltInRegistries.BLOCK.get(info.innerBlockId());
-                if (innerBlock != Blocks.AIR) {
-                    innerState = innerBlock.defaultBlockState();
-                }
+                innerState = info.innerState();
+                hollowstone = true;
             }
         }
 
@@ -127,6 +127,14 @@ public abstract class PistonMovingBlockEntityRendererMixin {
                 blockEntity.getYOff(partialTick),
                 blockEntity.getZOff(partialTick)
         );
+
+        if (hollowstone) {
+            // the inner block, and the dark inside of the shell behind a see-through one
+            com.ideomancer.ideomod.client.render.HollowstoneRenderer.renderContents(
+                    innerState, poseStack, bufferSource, blendedLight, packedOverlay);
+            poseStack.popPose();
+            return;
+        }
 
         poseStack.translate(INNER_OFFSET, INNER_OFFSET, INNER_OFFSET);
         poseStack.scale(INNER_SCALE, INNER_SCALE, INNER_SCALE);

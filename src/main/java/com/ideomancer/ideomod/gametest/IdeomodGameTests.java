@@ -236,6 +236,1268 @@ public class IdeomodGameTests {
         });
     }
 
+    /**
+     * Silk Touch keeps a filled Hollowstone's inner block, as framed blocks do: the drop carries it
+     * and placing that drop gives the filled block back. Without Silk Touch: shards, no filled item.
+     */
+    @GameTest(template = EMPTY)
+    public static void silkTouchHollowstoneKeepsItsInnerBlock(GameTestHelper helper) {
+        BlockPos filled = new BlockPos(1, 1, 1);
+        BlockPos placeAt = new BlockPos(3, 1, 1);
+        helper.setBlock(filled, ModBlocks.HOLLOW_STONE.get());
+        Player player = helper.makeMockPlayer();
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Blocks.GLASS));
+        helper.useBlock(filled, player);
+
+        helper.runAfterDelay(2, () -> {
+            net.minecraft.server.level.ServerLevel level = helper.getLevel();
+            BlockPos abs = helper.absolutePos(filled);
+            BlockState state = level.getBlockState(abs);
+            ItemStack silk = new ItemStack(Items.DIAMOND_PICKAXE);
+            silk.enchant(net.minecraft.world.item.enchantment.Enchantments.SILK_TOUCH, 1);
+
+            List<ItemStack> plain = net.minecraft.world.level.block.Block.getDrops(state, level, abs,
+                    level.getBlockEntity(abs), null, new ItemStack(Items.DIAMOND_PICKAXE));
+            for (ItemStack s : plain) {
+                if (s.is(ModItems.HOLLOW_STONE.get())) { helper.fail("mined without Silk Touch, it dropped Hollowstone"); return; }
+            }
+
+            List<ItemStack> drops = net.minecraft.world.level.block.Block.getDrops(state, level, abs,
+                    level.getBlockEntity(abs), null, silk);
+            if (drops.size() != 1 || !drops.get(0).is(ModItems.HOLLOW_STONE.get())) {
+                helper.fail("Silk Touch dropped " + drops); return;
+            }
+            ItemStack drop = drops.get(0);
+            ResourceLocation inner = com.ideomancer.ideomod.block.HollowstoneBlockEntity.getInnerBlockIdFromStack(drop);
+            if (!new ResourceLocation("minecraft:glass").equals(inner)) {
+                helper.fail("the Silk Touch drop carries " + inner + ", not glass"); return;
+            }
+            // named after its inner block (checked by key: the server has no mod language file)
+            if (!(drop.getHoverName().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents name)
+                    || !name.getKey().equals("item.ideomod.hollow_stone.filled")) {
+                helper.fail("the drop isn't named after its inner block: " + drop.getHoverName()); return;
+            }
+
+            // place the drop: the Hollowstone comes back filled with glass
+            player.setItemInHand(InteractionHand.MAIN_HAND, drop.copy());
+            BlockPos target = helper.absolutePos(placeAt);
+            ((net.minecraft.world.item.BlockItem) drop.getItem()).place(new net.minecraft.world.item.context.BlockPlaceContext(
+                    player, InteractionHand.MAIN_HAND, player.getMainHandItem(),
+                    new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(target), Direction.UP, target, false)));
+            BlockState placed = helper.getBlockState(placeAt);
+            if (!placed.is(ModBlocks.HOLLOW_STONE.get()) || !placed.getValue(HollowstoneBlock.FILLED)) {
+                helper.fail("placing the drop gave " + placed, placeAt); return;
+            }
+            if (!(helper.getBlockEntity(placeAt) instanceof com.ideomancer.ideomod.block.HollowstoneBlockEntity be)
+                    || be.getInnerBlock() != Blocks.GLASS) {
+                helper.fail("the placed Hollowstone isn't holding glass", placeAt); return;
+            }
+            helper.succeed();
+        });
+    }
+
+    // ==================== Hollowstone: any full block, placed the way it faces ====================
+
+    /**
+     * Blocks that have a block entity in the world go inside Hollowstone too (they were refused
+     * until 2026-11-26), and a log as before. One item goes in; the Hollowstone holds the block
+     * without giving it a block entity of its own; mined with a pickaxe, the block is left
+     * standing the way it was put in, and that block drops the very item that went in.
+     */
+    @GameTest(template = EMPTY)
+    public static void hollowstoneTakesFurnaceBarrelAndLogAndGivesThemBack(GameTestHelper helper) {
+        Item[] items = {Items.FURNACE, Items.BARREL, Items.OAK_LOG};
+        BlockPos[] at = {new BlockPos(1, 1, 1), new BlockPos(3, 1, 1), new BlockPos(5, 1, 1)};
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        Player player = mockPlayer(helper, false);
+        look(player, 90f, 0f);   // looking west
+        net.minecraftforge.common.util.FakePlayer miner = net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(level);
+        miner.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+
+        for (int i = 0; i < items.length; i++) {
+            String what = items[i].toString();
+            Block block = ((net.minecraft.world.item.BlockItem) items[i]).getBlock();
+            BlockPos abs = helper.absolutePos(at[i]);
+            helper.setBlock(at[i], ModBlocks.HOLLOW_STONE.get());
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(items[i], 2));
+            helper.useBlock(at[i], player, hitOn(helper, at[i], Direction.EAST));
+
+            if (!helper.getBlockState(at[i]).is(ModBlocks.HOLLOW_STONE.get()) || !helper.getBlockState(at[i]).getValue(HollowstoneBlock.FILLED)) {
+                helper.fail("Hollowstone refused " + what, at[i]); return;
+            }
+            if (player.getMainHandItem().getCount() != 1) {
+                helper.fail(what + ": putting one in left " + player.getMainHandItem().getCount() + " of 2 in the hand", at[i]); return;
+            }
+            // the only block entity here is the Hollowstone's own: the block inside has none
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, at[i]);
+            if (be == null) {
+                helper.fail(what + ": the block entity here is " + level.getBlockEntity(abs), at[i]); return;
+            }
+            BlockState inner = be.getInnerState();
+            if (inner == null || !inner.is(block)) {
+                helper.fail(what + ": the Hollowstone holds " + inner, at[i]); return;
+            }
+
+            // mined with a pickaxe: the inner block is left standing as it was put in
+            miner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIAMOND_PICKAXE));
+            miner.gameMode.destroyBlock(abs);
+            for (var e : level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    new net.minecraft.world.phys.AABB(abs).inflate(1.5))) {
+                if (e.getItem().is(items[i])) { helper.fail(what + ": mining the Hollowstone also dropped a " + what + " item", at[i]); return; }
+                e.discard();
+            }
+            if (level.getBlockState(abs) != inner) {
+                helper.fail(what + ": mining left " + level.getBlockState(abs) + " standing, not " + inner, at[i]); return;
+            }
+            // and that block gives back exactly the item that went in
+            List<ItemStack> drops = Block.getDrops(inner, level, abs, level.getBlockEntity(abs), null, new ItemStack(Items.DIAMOND_PICKAXE));
+            if (drops.size() != 1 || drops.get(0).getCount() != 1
+                    || !ItemStack.isSameItemSameTags(drops.get(0), new ItemStack(items[i]))) {
+                helper.fail(what + ": the block left standing drops " + drops, at[i]); return;
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * The block inside Hollowstone faces the way it would if the player had placed it there: a
+     * furnace faces the player, a barrel's top faces the player (up when looking down), a log
+     * lies along the axis of the clicked face.
+     */
+    @GameTest(template = EMPTY)
+    public static void hollowstoneInnerBlockFacesTheWayItWasPutIn(GameTestHelper helper) {
+        Player player = helper.makeMockPlayer();
+        var horizontal = net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
+        var facing = net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING;
+        var axis = net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS;
+
+        // {item, yaw, pitch, clicked face} -> the state expected inside
+        Object[][] cases = {
+                {Items.FURNACE, 90f, 0f, Direction.EAST, Blocks.FURNACE.defaultBlockState().setValue(horizontal, Direction.EAST)},      // looking west
+                {Items.FURNACE, 180f, 0f, Direction.SOUTH, Blocks.FURNACE.defaultBlockState().setValue(horizontal, Direction.SOUTH)},   // looking north
+                {Items.BARREL, 90f, 0f, Direction.EAST, Blocks.BARREL.defaultBlockState().setValue(facing, Direction.EAST)},            // looking west
+                {Items.BARREL, 0f, 90f, Direction.UP, Blocks.BARREL.defaultBlockState().setValue(facing, Direction.UP)},                // looking down
+                {Items.OAK_LOG, 0f, 0f, Direction.UP, Blocks.OAK_LOG.defaultBlockState().setValue(axis, Direction.Axis.Y)},
+                {Items.OAK_LOG, 0f, 0f, Direction.EAST, Blocks.OAK_LOG.defaultBlockState().setValue(axis, Direction.Axis.X)},
+                {Items.OAK_LOG, 0f, 0f, Direction.NORTH, Blocks.OAK_LOG.defaultBlockState().setValue(axis, Direction.Axis.Z)},
+        };
+        for (int i = 0; i < cases.length; i++) {
+            BlockPos pos = new BlockPos(i % 4 * 2, 1 + i / 4 * 2, 1);
+            helper.setBlock(pos, ModBlocks.HOLLOW_STONE.get());
+            look(player, (Float) cases[i][1], (Float) cases[i][2]);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack((Item) cases[i][0]));
+            helper.useBlock(pos, player, hitOn(helper, pos, (Direction) cases[i][3]));
+
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, pos);
+            BlockState inner = be == null ? null : be.getInnerState();
+            if (inner != cases[i][4]) {
+                helper.fail("case " + i + " (" + cases[i][0] + ", yaw " + cases[i][1] + ", pitch " + cases[i][2] + ", clicked "
+                        + cases[i][3] + "): the Hollowstone holds " + inner + ", expected " + cases[i][4], pos);
+                return;
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * The inner block's state (here a furnace facing east) is kept where the Hollowstone's data
+     * goes as a block: the saved block entity and a load of it, and the tag sent to clients.
+     *
+     * As an item it is not kept: the Silk Touch drop and the pick-block item carry the furnace
+     * but not its facing, so they stack with those from a Hollowstone whose furnace faced another
+     * way, and the block placed from the drop faces by the placement (the new player), not as
+     * it was.
+     */
+    @GameTest(template = EMPTY)
+    public static void hollowstoneInnerStateSurvivesSavingAndBeingAnItem(GameTestHelper helper) {
+        BlockPos first = new BlockPos(1, 1, 1);
+        BlockPos loaded = new BlockPos(3, 1, 1);
+        BlockPos placeAt = new BlockPos(5, 1, 1);
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        BlockState east = Blocks.FURNACE.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        BlockState filledShell = ModBlocks.HOLLOW_STONE.get().defaultBlockState().setValue(HollowstoneBlock.FILLED, true);
+
+        Player player = helper.makeMockPlayer();
+        look(player, 90f, 0f);   // looking west: the furnace faces east
+        helper.setBlock(first, ModBlocks.HOLLOW_STONE.get());
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.FURNACE));
+        helper.useBlock(first, player, hitOn(helper, first, Direction.EAST));
+        com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, first);
+        if (be == null || be.getInnerState() != east) {
+            helper.fail("the Hollowstone holds " + (be == null ? null : be.getInnerState()) + ", expected " + east, first); return;
+        }
+
+        // saved, and loaded into another Hollowstone
+        net.minecraft.nbt.CompoundTag saved = be.saveWithoutMetadata();
+        if (!"minecraft:furnace".equals(saved.getString("InnerBlock")) || !saved.contains("InnerState", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+            helper.fail("saved as " + saved, first); return;
+        }
+        helper.setBlock(loaded, filledShell);
+        com.ideomancer.ideomod.block.HollowstoneBlockEntity other = hollowstoneAt(helper, loaded);
+        if (other == null) { helper.fail("no Hollowstone block entity", loaded); return; }
+        other.load(saved);
+        if (other.getInnerState() != east) {
+            helper.fail("loaded from the save, the Hollowstone holds " + other.getInnerState(), loaded); return;
+        }
+        // the tag sent to clients
+        other.load(new net.minecraft.nbt.CompoundTag());
+        if (other.hasInnerBlock()) { helper.fail("an empty tag did not empty the Hollowstone", loaded); return; }
+        other.load(be.getUpdateTag());
+        if (other.getInnerState() != east) {
+            helper.fail("loaded from the client update tag, the Hollowstone holds " + other.getInnerState(), loaded); return;
+        }
+
+        // pick-block
+        ItemStack picked = ModBlocks.HOLLOW_STONE.get().getCloneItemStack(level, helper.absolutePos(first), helper.getBlockState(first));
+        if (com.ideomancer.ideomod.block.HollowstoneBlockEntity.getInnerStateFromStack(picked) != Blocks.FURNACE.defaultBlockState()
+                || picked.getTagElement("BlockEntityTag").contains("InnerState")) {
+            helper.fail("the pick-block item carries " + picked.getTagElement("BlockEntityTag"), first); return;
+        }
+
+        // Silk Touch drop, placed again by a player looking another way
+        ItemStack silk = new ItemStack(Items.DIAMOND_PICKAXE);
+        silk.enchant(net.minecraft.world.item.enchantment.Enchantments.SILK_TOUCH, 1);
+        List<ItemStack> drops = Block.getDrops(helper.getBlockState(first), level, helper.absolutePos(first), be, null, silk);
+        if (drops.size() != 1 || !drops.get(0).is(ModItems.HOLLOW_STONE.get())) {
+            helper.fail("Silk Touch dropped " + drops, first); return;
+        }
+        ItemStack drop = drops.get(0);
+        if (com.ideomancer.ideomod.block.HollowstoneBlockEntity.getInnerStateFromStack(drop) != Blocks.FURNACE.defaultBlockState()
+                || drop.getTagElement("BlockEntityTag").contains("InnerState")) {
+            helper.fail("the Silk Touch drop carries " + drop.getTagElement("BlockEntityTag"), first); return;
+        }
+        // it stacks with the drop and the pick-block item of a Hollowstone whose furnace faces another way
+        other.setInnerState(Blocks.FURNACE.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, Direction.WEST));
+        List<ItemStack> otherDrops = Block.getDrops(helper.getBlockState(loaded), level, helper.absolutePos(loaded), other, null, silk);
+        ItemStack otherPicked = ModBlocks.HOLLOW_STONE.get().getCloneItemStack(level, helper.absolutePos(loaded), helper.getBlockState(loaded));
+        if (otherDrops.size() != 1 || !ItemStack.isSameItemSameTags(drop, otherDrops.get(0))
+                || !ItemStack.isSameItemSameTags(drop, otherPicked) || !ItemStack.isSameItemSameTags(drop, picked)) {
+            helper.fail("filled Hollowstone items holding a furnace do not stack: " + drop.getTag() + ", "
+                    + otherDrops + ", " + otherPicked.getTag() + ", " + picked.getTag(), loaded); return;
+        }
+        BlockState south = Blocks.FURNACE.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, Direction.SOUTH);
+        look(player, 180f, 0f);   // looking north: the furnace faces south
+        player.setItemInHand(InteractionHand.MAIN_HAND, drop.copy());
+        BlockPos target = helper.absolutePos(placeAt);
+        ((net.minecraft.world.item.BlockItem) drop.getItem()).place(new net.minecraft.world.item.context.BlockPlaceContext(
+                player, InteractionHand.MAIN_HAND, player.getMainHandItem(),
+                new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(target), Direction.UP, target, false)));
+        com.ideomancer.ideomod.block.HollowstoneBlockEntity placed = hollowstoneAt(helper, placeAt);
+        if (placed == null || !helper.getBlockState(placeAt).getValue(HollowstoneBlock.FILLED) || placed.getInnerState() != south) {
+            helper.fail("placing the drop gave " + helper.getBlockState(placeAt) + " holding "
+                    + (placed == null ? null : placed.getInnerState()), placeAt); return;
+        }
+        helper.succeed();
+    }
+
+    /**
+     * A filled Hollowstone item placed by a player: the block inside is turned by its own placement
+     * rules for this placement, whatever state the item carries. A furnace faces the player, a
+     * log lies along the axis of the clicked face. The item here is the last one in a survival
+     * player's hand, so the hand is empty by the time the block is down.
+     */
+    @GameTest(template = EMPTY)
+    public static void filledHollowstoneItemPlacedByAPlayerFollowsTheInnerBlocksFacingRules(GameTestHelper helper) {
+        Player player = mockPlayer(helper, false);
+        var horizontal = net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
+        var axis = net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS;
+        BlockState furnaceEast = Blocks.FURNACE.defaultBlockState().setValue(horizontal, Direction.EAST);
+        BlockState logX = Blocks.OAK_LOG.defaultBlockState().setValue(axis, Direction.Axis.X);
+
+        // {state the item carries, yaw, clicked face} -> the state expected inside
+        Object[][] cases = {
+                {furnaceEast, 180f, Direction.UP, Blocks.FURNACE.defaultBlockState().setValue(horizontal, Direction.SOUTH)},   // looking north
+                {furnaceEast, 270f, Direction.UP, Blocks.FURNACE.defaultBlockState().setValue(horizontal, Direction.WEST)},    // looking east
+                {Blocks.FURNACE.defaultBlockState(), 90f, Direction.UP, furnaceEast},                                          // looking west
+                {logX, 0f, Direction.UP, Blocks.OAK_LOG.defaultBlockState().setValue(axis, Direction.Axis.Y)},
+                {logX, 0f, Direction.NORTH, Blocks.OAK_LOG.defaultBlockState().setValue(axis, Direction.Axis.Z)},
+                {Blocks.OAK_LOG.defaultBlockState(), 0f, Direction.EAST, logX},
+        };
+        for (int i = 0; i < cases.length; i++) {
+            BlockPos pos = new BlockPos(i % 3 * 2, 1 + i / 3 * 2, 1);
+            ItemStack item = new ItemStack(ModItems.HOLLOW_STONE.get());
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity.setInnerStateOnStack(item, (BlockState) cases[i][0]);
+            look(player, (Float) cases[i][1], 0f);
+            player.setItemInHand(InteractionHand.MAIN_HAND, item);
+            var result = ((net.minecraft.world.item.BlockItem) item.getItem()).place(new net.minecraft.world.item.context.BlockPlaceContext(
+                    player, InteractionHand.MAIN_HAND, item, hitOn(helper, pos, (Direction) cases[i][2])));
+
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, pos);
+            BlockState inner = be == null ? null : be.getInnerState();
+            if (!result.consumesAction() || be == null || !helper.getBlockState(pos).getValue(HollowstoneBlock.FILLED) || inner != cases[i][3]) {
+                helper.fail("case " + i + " (item carrying " + cases[i][0] + ", yaw " + cases[i][1] + ", clicked " + cases[i][2]
+                        + "): " + result + ", the Hollowstone holds " + inner + ", expected " + cases[i][3], pos);
+                return;
+            }
+            if (!item.isEmpty()) { helper.fail("case " + i + ": the placed item was not used up", pos); return; }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Without a player there is nobody to turn the inner block to, so the state the item carries
+     * is the one that ends up inside: placed the way the Placer and dispensers place (no player in
+     * the placement), and when the item's data is loaded into a block that was simply set.
+     */
+    @GameTest(template = EMPTY)
+    public static void filledHollowstoneItemPlacedWithoutAPlayerKeepsItsStoredState(GameTestHelper helper) {
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        BlockState furnaceEast = Blocks.FURNACE.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        BlockState logX = Blocks.OAK_LOG.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS, Direction.Axis.X);
+        BlockState[] stored = {furnaceEast, logX};
+
+        for (int i = 0; i < stored.length; i++) {
+            // placed by a machine: facing south, as a Placer pointing south would
+            BlockPos machinePlaced = new BlockPos(1 + i * 2, 1, 1);
+            ItemStack item = new ItemStack(ModItems.HOLLOW_STONE.get());
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity.setInnerStateOnStack(item, stored[i]);
+            var result = ((net.minecraft.world.item.BlockItem) item.getItem()).place(new net.minecraft.world.item.context.DirectionalPlaceContext(
+                    level, helper.absolutePos(machinePlaced), Direction.SOUTH, item, Direction.SOUTH));
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, machinePlaced);
+            if (!result.consumesAction() || be == null || be.getInnerState() != stored[i]) {
+                helper.fail("placed without a player (" + result + "), the Hollowstone holds "
+                        + (be == null ? null : be.getInnerState()) + ", expected " + stored[i], machinePlaced);
+                return;
+            }
+
+            // the block set, then the item's data loaded into it
+            BlockPos set = new BlockPos(1 + i * 2, 1, 3);
+            ItemStack carried = new ItemStack(ModItems.HOLLOW_STONE.get());
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity.setInnerStateOnStack(carried, stored[i]);
+            helper.setBlock(set, ModBlocks.HOLLOW_STONE.get().defaultBlockState().setValue(HollowstoneBlock.FILLED, true));
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity setBe = hollowstoneAt(helper, set);
+            if (setBe == null) { helper.fail("no Hollowstone block entity", set); return; }
+            setBe.load(carried.getTagElement("BlockEntityTag").copy());
+            if (setBe.getInnerState() != stored[i]) {
+                helper.fail("loaded from the item's data, the Hollowstone holds " + setBe.getInnerState() + ", expected " + stored[i], set);
+                return;
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * A Hollowstone saved before 2026-11-26 has only the inner block's id (InnerBlock). It loads
+     * as that block's default state, on a block and on an item, and a default state is still
+     * saved that way. A state tag that names another block than InnerBlock is not used; one whose
+     * block no longer exists is kept as it is; a malformed one is read as nothing.
+     */
+    @GameTest(template = EMPTY)
+    public static void oldHollowstoneSaveLoadsAsTheDefaultState(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 1, 2);
+        helper.setBlock(pos, ModBlocks.HOLLOW_STONE.get().defaultBlockState().setValue(HollowstoneBlock.FILLED, true));
+        com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, pos);
+        if (be == null) { helper.fail("no Hollowstone block entity", pos); return; }
+
+        net.minecraft.nbt.CompoundTag old = new net.minecraft.nbt.CompoundTag();
+        old.putString("InnerBlock", "minecraft:furnace");
+        be.load(old.copy());
+        if (be.getInnerState() != Blocks.FURNACE.defaultBlockState() || be.getInnerBlock() != Blocks.FURNACE) {
+            helper.fail("an old save loaded as " + be.getInnerState(), pos); return;
+        }
+        net.minecraft.nbt.CompoundTag again = be.saveWithoutMetadata();
+        if (!again.equals(old)) { helper.fail("a default state was saved as " + again + ", not " + old, pos); return; }
+
+        ItemStack oldItem = new ItemStack(ModItems.HOLLOW_STONE.get());
+        oldItem.getOrCreateTag().put("BlockEntityTag", old.copy());
+        if (com.ideomancer.ideomod.block.HollowstoneBlockEntity.getInnerStateFromStack(oldItem) != Blocks.FURNACE.defaultBlockState()) {
+            helper.fail("an old item reads as " + com.ideomancer.ideomod.block.HollowstoneBlockEntity.getInnerStateFromStack(oldItem), pos); return;
+        }
+
+        // a state tag for another block than InnerBlock names: InnerBlock decides
+        net.minecraft.nbt.CompoundTag mixed = old.copy();
+        mixed.put("InnerState", net.minecraft.nbt.NbtUtils.writeBlockState(Blocks.OAK_LOG.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS, Direction.Axis.X)));
+        be.load(mixed);
+        if (be.getInnerState() != Blocks.FURNACE.defaultBlockState()) {
+            helper.fail("a state tag naming another block was used: " + be.getInnerState(), pos); return;
+        }
+
+        // a block that no longer exists: nothing to show, but its id and state stay in the save
+        net.minecraft.nbt.CompoundTag gone = new net.minecraft.nbt.CompoundTag();
+        gone.putString("InnerBlock", "nomod:gone");
+        net.minecraft.nbt.CompoundTag goneState = new net.minecraft.nbt.CompoundTag();
+        goneState.putString("Name", "nomod:gone");
+        net.minecraft.nbt.CompoundTag goneProps = new net.minecraft.nbt.CompoundTag();
+        goneProps.putString("facing", "east");
+        goneState.put("Properties", goneProps);
+        gone.put("InnerState", goneState);
+        be.load(gone.copy());
+        if (be.getInnerState() != null || !be.hasInnerBlock() || !be.saveWithoutMetadata().equals(gone)) {
+            helper.fail("a missing block loaded as " + be.getInnerState() + " and saved as " + be.saveWithoutMetadata(), pos); return;
+        }
+
+        // malformed ids: read as nothing, without throwing
+        try {
+            net.minecraft.nbt.CompoundTag bad = new net.minecraft.nbt.CompoundTag();
+            net.minecraft.nbt.CompoundTag badState = new net.minecraft.nbt.CompoundTag();
+            badState.putString("Name", "Bad Id");
+            bad.put("InnerState", badState);
+            be.load(bad.copy());
+            if (be.getInnerState() != null || be.hasInnerBlock()) { helper.fail("a malformed state tag was read as " + be.getInnerState(), pos); return; }
+            bad.putString("InnerBlock", "Bad Id");
+            be.load(bad);
+            if (be.getInnerState() != null || be.hasInnerBlock()) { helper.fail("a malformed id was read as " + be.getInnerState(), pos); return; }
+        } catch (RuntimeException e) {
+            helper.fail("a malformed inner state threw: " + e); return;
+        }
+        helper.succeed();
+    }
+
+    // ==================== Hollowstone moved by pistons (2026-11-26) ====================
+
+    /** A filled Hollowstone at a test position, holding the given state. */
+    private static void placeFilledHollowstone(GameTestHelper helper, BlockPos pos, BlockState inner) {
+        helper.setBlock(pos, ModBlocks.HOLLOW_STONE.get().defaultBlockState().setValue(HollowstoneBlock.FILLED, true));
+        com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, pos);
+        if (be != null) be.setInnerState(inner);
+    }
+
+    /** Null if a filled Hollowstone holding exactly {@code inner} stands at the position, else what is wrong. */
+    private static String filledHollowstoneProblem(GameTestHelper helper, BlockPos pos, BlockState inner) {
+        BlockState state = helper.getBlockState(pos);
+        if (!state.is(ModBlocks.HOLLOW_STONE.get())) return "there is no Hollowstone there but " + state.getBlock();
+        if (!state.getValue(HollowstoneBlock.FILLED)) return "the Hollowstone there is not filled";
+        com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, pos);
+        if (be == null) return "the Hollowstone there has no block entity";
+        return be.getInnerState() == inner ? null : "the Hollowstone there holds " + be.getInnerState() + ", not " + inner;
+    }
+
+    /**
+     * A piston pushes a filled Hollowstone (until 2026-11-26 it could not be moved), and it arrives
+     * with the same inner block in the same state: a log lying along X, and a furnace facing east
+     * (a block that would not move standing in the world; inside it is only held and shown).
+     */
+    @GameTest(template = EMPTY)
+    public static void pistonPushesFilledHollowstoneWithItsInnerState(GameTestHelper helper) {
+        BlockState[] inner = {
+                Blocks.OAK_LOG.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS, Direction.Axis.X),
+                Blocks.FURNACE.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, Direction.EAST)};
+        for (int i = 0; i < inner.length; i++) {
+            int z = 1 + i * 2;
+            placeFilledHollowstone(helper, new BlockPos(2, 2, z), inner[i]);
+            helper.setBlock(new BlockPos(1, 2, z), Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+            helper.setBlock(new BlockPos(0, 2, z), Blocks.REDSTONE_BLOCK);
+        }
+        helper.runAfterDelay(10, () -> {
+            for (int i = 0; i < inner.length; i++) {
+                BlockPos to = new BlockPos(3, 2, 1 + i * 2);
+                String problem = filledHollowstoneProblem(helper, to, inner[i]);
+                if (problem != null) { helper.fail("after the push: " + problem, to); return; }
+                if (helper.getBlockState(to.west()).is(ModBlocks.HOLLOW_STONE.get())) { helper.fail("the Hollowstone is also still where it was", to.west()); return; }
+            }
+            helper.succeed();
+        });
+    }
+
+    /** A sticky piston pushes a filled Hollowstone out and pulls it back: it is back where it was, inner state intact. */
+    @GameTest(template = EMPTY)
+    public static void stickyPistonPullsFilledHollowstoneWithItsInnerState(GameTestHelper helper) {
+        BlockPos home = new BlockPos(2, 2, 3), out = new BlockPos(3, 2, 3);
+        BlockState log = Blocks.OAK_LOG.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS, Direction.Axis.Z);
+        placeFilledHollowstone(helper, home, log);
+        helper.setBlock(new BlockPos(1, 2, 3), Blocks.STICKY_PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+        helper.setBlock(new BlockPos(0, 2, 3), Blocks.REDSTONE_BLOCK);
+        boolean[] wentOut = {false};
+        helper.runAfterDelay(8, () -> {
+            wentOut[0] = filledHollowstoneProblem(helper, out, log) == null;
+            helper.setBlock(new BlockPos(0, 2, 3), Blocks.AIR);
+        });
+        helper.runAfterDelay(18, () -> {
+            if (!wentOut[0]) { helper.fail("the sticky piston did not push the Hollowstone out with its inner block", out); return; }
+            String problem = filledHollowstoneProblem(helper, home, log);
+            if (problem != null) { helper.fail("after the pull: " + problem, home); return; }
+            if (!helper.getBlockState(out).isAir()) { helper.fail("after the pull there is still " + helper.getBlockState(out).getBlock() + " out there", out); return; }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A Hollowstone holding a block that a frame cannot move either (obsidian) is not moved, the
+     * same rule as for framed blocks; it and its inner block stay as they were.
+     */
+    @GameTest(template = EMPTY)
+    public static void hollowstoneHoldingObsidianIsNotMovedByAPiston(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 2, 1);
+        BlockState obsidian = Blocks.OBSIDIAN.defaultBlockState();
+        placeFilledHollowstone(helper, pos, obsidian);
+        helper.setBlock(new BlockPos(1, 2, 1), Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+        helper.setBlock(new BlockPos(0, 2, 1), Blocks.REDSTONE_BLOCK);
+        helper.runAfterDelay(10, () -> {
+            String problem = filledHollowstoneProblem(helper, pos, obsidian);
+            if (problem != null) { helper.fail("after the push: " + problem, pos); return; }
+            if (!helper.getBlockState(pos.east()).isAir()) { helper.fail("the piston moved it: beyond is " + helper.getBlockState(pos.east()).getBlock(), pos.east()); return; }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A filled Hollowstone destroyed while a piston moves it loses nothing: its inner block drops
+     * as an item beside what the Hollowstone itself drops, once, and nothing is left waiting to
+     * land in whatever is put there next.
+     */
+    private static void destroyedMovingHollowstoneDropsItsInnerBlock(GameTestHelper helper, java.util.function.Consumer<BlockPos> destroy,
+                                                                     boolean shardsToo) {
+        BlockPos from = new BlockPos(2, 2, 3), to = new BlockPos(2, 3, 3);
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        boolean[] hit = {false};
+        for (int y = 0; y <= 4; y++) helper.setBlock(2, y, 3, Blocks.AIR);
+        placeFilledHollowstone(helper, from, Blocks.OAK_LOG.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS, Direction.Axis.X));
+        helper.setBlock(2, 1, 3, Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        helper.runAfterDelay(2, () -> helper.setBlock(2, 0, 3, Blocks.REDSTONE_BLOCK));
+        helper.onEachTick(() -> {
+            BlockPos abs = helper.absolutePos(to);
+            if (hit[0] || !(level.getBlockEntity(abs) instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity)) return;
+            hit[0] = true;
+            destroy.accept(abs);
+        });
+        helper.runAfterDelay(16, () -> {
+            if (!hit[0]) { helper.fail("never caught the Hollowstone mid-move", to); return; }
+            List<String> drops = dropsNear(helper, to, true);
+            if (!drops.contains("minecraft:oak_log x1")) { helper.fail("destroyed mid-move it dropped " + drops + ", expected its oak log once", to); return; }
+            if (shardsToo && drops.stream().noneMatch(line -> line.startsWith("ideomod:hollow_stone_shard x"))) {
+                helper.fail("destroyed mid-move it dropped " + drops + ", expected its shards too", to); return;
+            }
+            if (com.ideomancer.ideomod.block.movement.MovingBlockEntityData.hasPending(level.dimension().location().toString(), helper.absolutePos(to))) {
+                helper.fail("the destroyed block's move data is still waiting", to); return;
+            }
+            if (!helper.getBlockState(to).isAir()) { helper.fail("the destroyed block is back: " + helper.getBlockState(to).getBlock(), to); return; }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = EMPTY)
+    public static void destroyedMovingHollowstoneDropsItsInnerBlock(GameTestHelper helper) {
+        destroyedMovingHollowstoneDropsItsInnerBlock(helper, abs -> helper.getLevel().destroyBlock(abs, true), true);
+    }
+
+    /** The same blown up. (An explosion may take some or all of the shards, as it does standing still.) */
+    @GameTest(template = EMPTY)
+    public static void explodedMovingHollowstoneDropsItsInnerBlock(GameTestHelper helper) {
+        destroyedMovingHollowstoneDropsItsInnerBlock(helper, abs -> explodeAt(helper, abs), false);
+    }
+
+    /**
+     * An item with data of its own (a shulker box with something in it, a named furnace) is
+     * refused: the block inside Hollowstone could not keep that data. The Hollowstone stays
+     * empty and the item stays in the hand exactly as it was. The same items without the data go in.
+     */
+    @GameTest(template = EMPTY)
+    public static void hollowstoneRefusesItemsCarryingData(GameTestHelper helper) {
+        Player player = mockPlayer(helper, false);
+
+        ItemStack fullBox = new ItemStack(Items.SHULKER_BOX);
+        net.minecraft.core.NonNullList<ItemStack> inBox = net.minecraft.core.NonNullList.withSize(27, ItemStack.EMPTY);
+        inBox.set(0, new ItemStack(Items.DIAMOND, 5));
+        fullBox.getOrCreateTag().put("BlockEntityTag",
+                net.minecraft.world.ContainerHelper.saveAllItems(new net.minecraft.nbt.CompoundTag(), inBox));
+        ItemStack namedFurnace = new ItemStack(Items.FURNACE);
+        namedFurnace.setHoverName(net.minecraft.network.chat.Component.literal("Smelter"));
+        ItemStack[] refused = {fullBox, namedFurnace};
+        ItemStack[] taken = {new ItemStack(Items.SHULKER_BOX), new ItemStack(Items.FURNACE)};
+
+        for (int i = 0; i < refused.length; i++) {
+            BlockPos pos = new BlockPos(1 + i * 2, 1, 1);
+            helper.setBlock(pos, ModBlocks.HOLLOW_STONE.get());
+            ItemStack before = refused[i].copy();
+            player.setItemInHand(InteractionHand.MAIN_HAND, refused[i]);
+            net.minecraft.world.InteractionResult result = useItemOnBlock(helper, pos, player, Direction.UP);
+            if (result != net.minecraft.world.InteractionResult.PASS
+                    || helper.getBlockState(pos).getValue(HollowstoneBlock.FILLED)
+                    || hollowstoneAt(helper, pos) == null || hollowstoneAt(helper, pos).hasInnerBlock()) {
+                helper.fail("Hollowstone took " + before + " (" + result + ")", pos); return;
+            }
+            if (!ItemStack.matches(player.getMainHandItem(), before)) {
+                helper.fail("the refused item changed: " + player.getMainHandItem() + ", was " + before, pos); return;
+            }
+
+            // the same item without the data goes in
+            Item plain = taken[i].getItem();
+            player.setItemInHand(InteractionHand.MAIN_HAND, taken[i]);
+            result = useItemOnBlock(helper, pos, player, Direction.UP);
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, pos);
+            if (!result.consumesAction() || !helper.getBlockState(pos).getValue(HollowstoneBlock.FILLED)
+                    || be == null || be.getInnerBlock() != ((net.minecraft.world.item.BlockItem) plain).getBlock()
+                    || !player.getMainHandItem().isEmpty()) {
+                helper.fail("Hollowstone did not take a plain " + plain + " (" + result + ")", pos); return;
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * What is not a full cube still stays out of Hollowstone, with or without a block entity: a
+     * slab, stairs, a chest, cobweb (full outline, but walked through). So do Hollowstone itself
+     * and a framed block. Soul sand, mud and honey (full to look at, a little short to stand on)
+     * and glass go in.
+     */
+    @GameTest(template = EMPTY)
+    public static void hollowstoneStillRefusesWhatIsNotAFullCube(GameTestHelper helper) {
+        Player player = mockPlayer(helper, false);
+        BlockPos pos = new BlockPos(2, 1, 2);
+        helper.setBlock(pos, ModBlocks.HOLLOW_STONE.get());
+
+        Item[] refused = {Items.STONE_SLAB, Items.OAK_STAIRS, Items.CHEST, Items.COBWEB, Items.HOPPER, Items.OAK_FENCE,
+                ModItems.HOLLOW_STONE.get(), ModBlocks.IRON_FRAMED_BLOCK.get().asItem(), Items.DIAMOND};
+        for (Item item : refused) {
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item, 3));
+            net.minecraft.world.InteractionResult result = useItemOnBlock(helper, pos, player, Direction.UP);
+            if (result != net.minecraft.world.InteractionResult.PASS
+                    || helper.getBlockState(pos).getValue(HollowstoneBlock.FILLED) || player.getMainHandItem().getCount() != 3) {
+                helper.fail("Hollowstone took " + item + " (" + result + ")", pos); return;
+            }
+        }
+
+        Item[] taken = {Items.SOUL_SAND, Items.MUD, Items.HONEY_BLOCK, Items.GLASS};
+        for (Item item : taken) {
+            helper.setBlock(pos, Blocks.AIR);
+            helper.setBlock(pos, ModBlocks.HOLLOW_STONE.get());
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item, 3));
+            net.minecraft.world.InteractionResult result = useItemOnBlock(helper, pos, player, Direction.UP);
+            com.ideomancer.ideomod.block.HollowstoneBlockEntity be = hollowstoneAt(helper, pos);
+            if (!result.consumesAction() || be == null || be.getInnerBlock() != ((net.minecraft.world.item.BlockItem) item).getBlock()
+                    || player.getMainHandItem().getCount() != 2) {
+                helper.fail("Hollowstone refused " + item + " (" + result + ")", pos); return;
+            }
+        }
+        helper.succeed();
+    }
+
+    /**
+     * The dark inside of a Hollowstone's shell, drawn behind a see-through inner block. The look
+     * itself cannot be tested here; this checks the geometry the renderer draws: each inside
+     * face lies just within its side of the block, covers that side, and is wound so that it
+     * faces INTO the block (vanilla's own cube faces are wound so that (c1 - c0) x (c2 - c0)
+     * points out of the block, and the game draws a face only from the side that points to).
+     * And that the faces are asked for behind glass, ice, slime and leaves, not behind stone.
+     */
+    @GameTest(template = EMPTY)
+    public static void hollowstoneInsideFacesLieWithinTheShellAndFaceInward(GameTestHelper helper) {
+        float inset = com.ideomancer.ideomod.client.render.HollowstoneInsideFaces.INSET;
+        if (!(inset > 0f && inset < 0.001f)) { helper.fail("inset " + inset + " is not between the shell (0) and the inner block (0.001)"); return; }
+
+        for (Direction side : Direction.values()) {
+            var corners = com.ideomancer.ideomod.client.render.HollowstoneInsideFaces.corners(side);
+            if (corners.length != 4) { helper.fail(side + ": " + corners.length + " corners"); return; }
+            float[][] p = new float[4][];
+            java.util.Set<String> places = new java.util.HashSet<>(), uvs = new java.util.HashSet<>();
+            for (int i = 0; i < 4; i++) {
+                p[i] = new float[]{corners[i].x(), corners[i].y(), corners[i].z()};
+                for (Direction.Axis a : Direction.Axis.values()) {
+                    float value = p[i][a.ordinal()];
+                    boolean low = Math.abs(value - inset) < 1e-6f, high = Math.abs(value - (1f - inset)) < 1e-6f;
+                    if (!low && !high) { helper.fail(side + " corner " + i + ": " + a + " = " + value); return; }
+                    // on this side's own axis every corner is on this side
+                    if (a == side.getAxis() && high != (side.getAxisDirection() == Direction.AxisDirection.POSITIVE)) {
+                        helper.fail(side + " corner " + i + " is on the wrong side of the block: " + a + " = " + value); return;
+                    }
+                }
+                places.add(Math.round(p[i][0]) + "," + Math.round(p[i][1]) + "," + Math.round(p[i][2]));
+                if ((corners[i].u() != 0f && corners[i].u() != 1f) || (corners[i].v() != 0f && corners[i].v() != 1f)) {
+                    helper.fail(side + " corner " + i + ": texture " + corners[i].u() + "," + corners[i].v()); return;
+                }
+                uvs.add(corners[i].u() + "," + corners[i].v());
+            }
+            if (places.size() != 4 || uvs.size() != 4) {
+                helper.fail(side + ": the corners do not cover the side (" + places + ") or the texture (" + uvs + ")"); return;
+            }
+            // winding: both triangles of the quad face into the block
+            for (int[] tri : new int[][]{{0, 1, 2}, {0, 2, 3}}) {
+                float ax = p[tri[1]][0] - p[tri[0]][0], ay = p[tri[1]][1] - p[tri[0]][1], az = p[tri[1]][2] - p[tri[0]][2];
+                float bx = p[tri[2]][0] - p[tri[0]][0], by = p[tri[2]][1] - p[tri[0]][1], bz = p[tri[2]][2] - p[tri[0]][2];
+                float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+                float outward = nx * side.getStepX() + ny * side.getStepY() + nz * side.getStepZ();
+                if (!(outward < -0.9f)) {
+                    helper.fail(side + ": the inside face does not face into the block (normal " + nx + "," + ny + "," + nz + ")"); return;
+                }
+            }
+            // texture the right way up on the four walls: the top of the texture at the top of the block
+            if (side.getAxis().isHorizontal()) {
+                for (int i = 0; i < 4; i++) {
+                    if ((corners[i].v() == 0f) != (corners[i].y() > 0.5f)) { helper.fail(side + ": the texture is not upright"); return; }
+                }
+            }
+        }
+
+        Block[] seeThrough = {Blocks.GLASS, Blocks.RED_STAINED_GLASS, Blocks.ICE, Blocks.SLIME_BLOCK, Blocks.OAK_LEAVES, Blocks.HONEY_BLOCK};
+        Block[] solid = {Blocks.STONE, Blocks.FURNACE, Blocks.OAK_LOG, Blocks.GLOWSTONE, Blocks.SOUL_SAND};
+        for (Block b : seeThrough) {
+            if (!com.ideomancer.ideomod.client.render.HollowstoneInsideFaces.wantedFor(b.defaultBlockState())) {
+                helper.fail("no dark inside behind " + b); return;
+            }
+        }
+        for (Block b : solid) {
+            if (com.ideomancer.ideomod.client.render.HollowstoneInsideFaces.wantedFor(b.defaultBlockState())) {
+                helper.fail("a dark inside is drawn behind " + b + ", which hides it"); return;
+            }
+        }
+        helper.succeed();
+    }
+
+    /** The Hollowstone block entity at a test position, or null if there is none (or another kind). */
+    private static com.ideomancer.ideomod.block.HollowstoneBlockEntity hollowstoneAt(GameTestHelper helper, BlockPos pos) {
+        return helper.getLevel().getBlockEntity(helper.absolutePos(pos)) instanceof com.ideomancer.ideomod.block.HollowstoneBlockEntity be ? be : null;
+    }
+
+    /** A click on the given face of the block at a test position. */
+    private static net.minecraft.world.phys.BlockHitResult hitOn(GameTestHelper helper, BlockPos pos, Direction face) {
+        BlockPos abs = helper.absolutePos(pos);
+        return new net.minecraft.world.phys.BlockHitResult(
+                net.minecraft.world.phys.Vec3.atCenterOf(abs).relative(face, 0.5), face, abs, false);
+    }
+
+    /**
+     * The block's own answer to being used with the item in the player's main hand, without the
+     * item's own use after a refusal (GameTestHelper.useBlock goes on to that, which would place
+     * a refused block beside the clicked one).
+     */
+    private static net.minecraft.world.InteractionResult useItemOnBlock(GameTestHelper helper, BlockPos pos, Player player, Direction face) {
+        return helper.getBlockState(pos).use(helper.getLevel(), player, InteractionHand.MAIN_HAND, hitOn(helper, pos, face));
+    }
+
+    /**
+     * A stand-in player in survival or creative. helper.makeMockPlayer() is always creative on
+     * this version, and a creative player's hand is not used up.
+     */
+    private static Player mockPlayer(GameTestHelper helper, boolean creative) {
+        return new Player(helper.getLevel(), BlockPos.ZERO, 0.0f,
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "test-mock-player")) {
+            @Override public boolean isSpectator() { return false; }
+            @Override public boolean isCreative() { return creative; }
+        };
+    }
+
+    /** Turns a test player: yaw 0 looks south, 90 west, 180 north; pitch 90 looks straight down. */
+    private static void look(Player player, float yaw, float pitch) {
+        player.setYRot(yaw);
+        player.setYHeadRot(yaw);
+        player.setXRot(pitch);
+    }
+
+    // ==================== Items that carry contents: no nesting (2026-11-26) ====================
+
+    /** A Machine Pipe's item as a broken pipe drops it: the block's item carrying the hopper from its slot. */
+    private static ItemStack loadedMachineItem(GameTestHelper helper) {
+        return com.ideomancer.ideomod.block.machine.MachineSwapHelper.createPreloadedStack(ModBlocks.MACHINE_PIPE.get());
+    }
+
+    /** The item in the slot of the machine a machine block's item would place, or an empty stack. */
+    private static ItemStack slotItemCarriedBy(GameTestHelper helper, ItemStack machineItem) {
+        net.minecraft.nbt.CompoundTag data = machineItem.getTagElement("BlockEntityTag");
+        net.minecraft.core.NonNullList<ItemStack> slot = net.minecraft.core.NonNullList.withSize(1, ItemStack.EMPTY);
+        if (data != null) net.minecraft.world.ContainerHelper.loadAllItems(data, slot);
+        return slot.get(0);
+    }
+
+    /**
+     * A nested item as an old world may hold it (the machine slot no longer lets one be made): a
+     * Machine Base's item carrying, in its slot, a Machine Pipe's item that carries its hopper.
+     */
+    private static ItemStack nestedMachineItem(GameTestHelper helper) {
+        ItemStack outer = new ItemStack(ModItems.MACHINE_BLOCK.get());
+        net.minecraft.nbt.CompoundTag data = new net.minecraft.nbt.CompoundTag();
+        net.minecraft.world.ContainerHelper.saveAllItems(data, net.minecraft.core.NonNullList.withSize(1, loadedMachineItem(helper)));
+        outer.getOrCreateTag().put("BlockEntityTag", data);
+        return outer;
+    }
+
+    /**
+     * How many of the stack a fresh bundle takes when the stack is right-clicked onto it (the
+     * stack given is not changed).
+     */
+    private static int bundleTakes(GameTestHelper helper, ItemStack stack) {
+        ItemStack bundle = new ItemStack(Items.BUNDLE);
+        ItemStack offered = stack.copy();
+        net.minecraft.world.inventory.Slot slot = new net.minecraft.world.inventory.Slot(new net.minecraft.world.SimpleContainer(1), 0, 0, 0);
+        bundle.getItem().overrideOtherStackedOnMe(bundle, offered, slot, net.minecraft.world.inventory.ClickAction.SECONDARY,
+                helper.makeMockPlayer(), net.minecraft.world.entity.SlotAccess.NULL);
+        return stack.getCount() - offered.getCount();
+    }
+
+    /**
+     * The machine slot takes nothing that holds items or can: not a machine block's item that
+     * carries an item (the nesting that had no end), not a nested one, not a shulker box, not a
+     * filled bundle. Not through the block's own checks, not from a hopper, not through an item
+     * handler, not in the GUI. A refused item stays where it was. A machine block's item that
+     * carries nothing goes in.
+     *
+     * An ordinary machine item (a pipe carrying its hopper) still fits in shulker boxes and
+     * bundles; a nested one does not.
+     */
+    @GameTest(template = EMPTY)
+    public static void machineSlotRefusesItemsCarryingContents(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 1, 2), boxPos = new BlockPos(4, 1, 2);
+        BlockPos abs = helper.absolutePos(pos);
+        helper.setBlock(pos, ModBlocks.MACHINE_BLOCK.get());
+        helper.setBlock(boxPos, Blocks.SHULKER_BOX);
+        MachineFrameBlockEntity be = (MachineFrameBlockEntity) helper.getBlockEntity(pos);
+        net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity box =
+                (net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity) helper.getBlockEntity(boxPos);
+        ItemStack loaded = loadedMachineItem(helper);
+        ItemStack nested = nestedMachineItem(helper);
+        ItemStack plain = new ItemStack(ModItems.MACHINE_BLOCK.get());
+        ItemStack filledBundle = new ItemStack(Items.BUNDLE);
+        net.minecraft.nbt.ListTag inBundle = new net.minecraft.nbt.ListTag();
+        inBundle.add(new ItemStack(Items.STICK).save(new net.minecraft.nbt.CompoundTag()));
+        filledBundle.getOrCreateTag().put("Items", inBundle);
+        net.minecraft.world.inventory.Slot boxSlot = new net.minecraft.world.inventory.ShulkerBoxSlot(box, 0, 0, 0);
+
+        for (ItemStack fits : new ItemStack[] {plain, loaded}) {
+            String what = fits == plain ? "a machine block's item carrying nothing" : "a pipe's item carrying its hopper";
+            if (!com.ideomancer.ideomod.util.ContainerNesting.fitsInsideContainerItems(fits)) { helper.fail(what + " says it does not fit inside container items"); return; }
+            if (!box.canPlaceItemThroughFace(0, fits, Direction.UP) || !boxSlot.mayPlace(fits)) { helper.fail("a shulker box refuses " + what, boxPos); return; }
+            if (bundleTakes(helper, fits) != 1) { helper.fail("a bundle refuses " + what); return; }
+        }
+        if (com.ideomancer.ideomod.util.ContainerNesting.fitsInsideContainerItems(nested)) { helper.fail("a nested item (carrying " + slotItemCarriedBy(helper, nested) + ") says it fits inside container items"); return; }
+        // This version's game asks only the kind of item whether it fits; our mixins add the question for the stack.
+        if (box.canPlaceItemThroughFace(0, nested, Direction.UP) || boxSlot.mayPlace(nested)) { helper.fail("a shulker box takes a nested item", boxPos); return; }
+        if (!ItemStack.matches(net.minecraft.world.level.block.entity.HopperBlockEntity.addItem(null, box, nested.copy(), Direction.UP), nested) || !box.isEmpty()) {
+            helper.fail("a hopper put a nested item into a shulker box", boxPos); return;
+        }
+        if (bundleTakes(helper, nested) != 0) { helper.fail("a bundle takes a nested item"); return; }
+        // a bundle right-clicked onto a slot holding a nested item leaves it in the slot
+        net.minecraft.world.SimpleContainer shelf = new net.minecraft.world.SimpleContainer(1);
+        shelf.setItem(0, nested.copy());
+        ItemStack emptyBundle = new ItemStack(Items.BUNDLE);
+        emptyBundle.getItem().overrideStackedOnOther(emptyBundle, new net.minecraft.world.inventory.Slot(shelf, 0, 0, 0),
+                net.minecraft.world.inventory.ClickAction.SECONDARY, helper.makeMockPlayer());
+        if (!ItemStack.matches(shelf.getItem(0), nested) || emptyBundle.hasTag()) {
+            helper.fail("a bundle clicked onto a nested item took it (slot now " + shelf.getItem(0) + ", bundle " + emptyBundle.getTag() + ")"); return;
+        }
+
+        // The Machine Base registers no item handler of its own; another mod reaching it wraps it as below.
+        net.minecraftforge.items.IItemHandler handler = new net.minecraftforge.items.wrapper.SidedInvWrapper(be, Direction.UP);
+        Player player = mockPlayer(helper, false);
+        com.ideomancer.ideomod.block.machine.MachineFrameMenu menu =
+                new com.ideomancer.ideomod.block.machine.MachineFrameMenu(1, player.getInventory(), abs);
+        int specSlot = com.ideomancer.ideomod.block.machine.MachineFrameMenu.SPEC_SLOT_INDEX;
+        int firstInventorySlot = com.ideomancer.ideomod.block.machine.MachineFrameMenu.PLAYER_INV_START;
+
+        for (ItemStack refused : new ItemStack[] {loaded, nested, new ItemStack(Items.SHULKER_BOX), filledBundle}) {
+            String what = refused == loaded ? "a pipe's item carrying its hopper" : refused == nested ? "a nested item" : refused == filledBundle ? "a filled bundle" : "a shulker box";
+            if (be.canPlaceItem(0, refused) || be.canPlaceItemThroughFace(0, refused, Direction.UP)) { helper.fail("the machine slot says it takes " + what, pos); return; }
+            ItemStack rest = handler.insertItem(0, refused.copy(), false);
+            if (!ItemStack.matches(rest, refused) || !be.getItem(0).isEmpty()) { helper.fail("the item handler put " + what + " into the machine slot (left over: " + rest + ")", pos); return; }
+            rest = net.minecraft.world.level.block.entity.HopperBlockEntity.addItem(null, be, refused.copy(), Direction.UP);   // what a hopper does
+            if (!ItemStack.matches(rest, refused) || !be.getItem(0).isEmpty()) { helper.fail("a hopper put " + what + " into the machine slot (left over: " + rest + ")", pos); return; }
+            if (menu.getSlot(specSlot).mayPlace(refused)) { helper.fail("the GUI's machine slot takes " + what, pos); return; }
+            player.getInventory().setItem(9, refused.copy());
+            menu.quickMoveStack(player, firstInventorySlot);
+            if (!ItemStack.matches(player.getInventory().getItem(9), refused) || !be.getItem(0).isEmpty()) {
+                helper.fail("a shift-click moved " + what + " (inventory now " + player.getInventory().getItem(9) + ", slot " + be.getItem(0) + ")", pos); return;
+            }
+            player.getInventory().setItem(9, ItemStack.EMPTY);
+        }
+
+        if (!menu.getSlot(specSlot).mayPlace(plain)) { helper.fail("the GUI's machine slot refuses a machine block's item that carries nothing", pos); return; }
+        ItemStack rest = net.minecraft.world.level.block.entity.HopperBlockEntity.addItem(null, be, plain.copy(), Direction.UP);
+        MachineFrameBlockEntity after = (MachineFrameBlockEntity) helper.getBlockEntity(pos);
+        if (!rest.isEmpty() || !after.getItem(0).is(ModItems.MACHINE_BLOCK.get()) || !helper.getBlockState(pos).is(ModBlocks.MACHINE_BRACE.get())) {
+            helper.fail("a machine block's item that carries nothing did not go in: left over " + rest + ", slot " + after.getItem(0) + ", block " + helper.getBlockState(pos).getBlock(), pos); return;
+        }
+        helper.succeed();
+    }
+
+    /**
+     * A Machine Storage refuses a nested item (an old world's): its own checks, the item handler,
+     * the GUI's slots, and a hopper standing on it (which keeps the item). An ordinary machine item
+     * (a pipe carrying its hopper) goes in through the hopper, and a shulker box goes in too, as
+     * into a chest: a Storage spills what it holds when broken, it is not an item that carries it.
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 120)
+    public static void storageRefusesNestedItemsOnly(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 1, 2), above = pos.above();
+        var storage = placeStorage(helper, pos, 0);
+        ItemStack loaded = loadedMachineItem(helper);
+        ItemStack nested = nestedMachineItem(helper);
+        helper.setBlock(above, Blocks.HOPPER);
+        net.minecraft.world.level.block.entity.HopperBlockEntity hopper =
+                (net.minecraft.world.level.block.entity.HopperBlockEntity) helper.getBlockEntity(above);
+        hopper.setItem(0, nested.copy());
+
+        int first = com.ideomancer.ideomod.block.machine.MachineStorageBlockEntity.FIRST_SLOT;
+        if (storage.canPlaceItem(first, nested) || storage.canPlaceItemThroughFace(first, nested, Direction.NORTH)) {
+            helper.fail("the Storage says it takes a nested item", pos); return;
+        }
+        if (!storage.canPlaceItem(first, loaded) || !storage.canPlaceItemThroughFace(first, loaded, Direction.NORTH)) {
+            helper.fail("the Storage says it refuses a pipe's item carrying its hopper", pos); return;
+        }
+        ItemStack rest = net.minecraftforge.items.ItemHandlerHelper.insertItemStacked(storage.getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.ITEM_HANDLER, Direction.NORTH).orElse(null), nested.copy(), false);
+        if (!ItemStack.matches(rest, nested)) { helper.fail("the Storage's item handler took a nested item (left over: " + rest + ")", pos); return; }
+        Player player = mockPlayer(helper, false);
+        com.ideomancer.ideomod.block.machine.MachineFrameMenu menu =
+                new com.ideomancer.ideomod.block.machine.MachineFrameMenu(1, player.getInventory(), helper.absolutePos(pos));
+        net.minecraft.world.inventory.Slot guiSlot = menu.getSlot(com.ideomancer.ideomod.block.machine.MachineFrameMenu.STORAGE_SLOT_START);
+        if (guiSlot.mayPlace(nested)) { helper.fail("the GUI's Storage slots take a nested item", pos); return; }
+        if (!guiSlot.mayPlace(loaded)) { helper.fail("the GUI's Storage slots refuse a pipe's item carrying its hopper", pos); return; }
+
+        helper.runAfterDelay(30, () -> {
+            for (int slot = first; slot < storage.getContainerSize(); slot++) {
+                if (!storage.getItem(slot).isEmpty()) { helper.fail("the hopper put " + storage.getItem(slot) + " into the Storage", pos); return; }
+            }
+            if (!ItemStack.matches(hopper.getItem(0), nested)) { helper.fail("the refused item did not stay in the hopper: " + hopper.getItem(0), above); return; }
+            hopper.setItem(0, loaded.copy());
+        });
+        helper.runAfterDelay(60, () -> {
+            if (!ItemStack.matches(storage.getItem(first), loaded) || !hopper.getItem(0).isEmpty()) {
+                helper.fail("a pipe's item carrying its hopper did not go from the hopper into the Storage (there: " + storage.getItem(first) + ")", pos); return;
+            }
+            ItemStack boxLeft = net.minecraftforge.items.ItemHandlerHelper.insertItemStacked(
+                    storage.getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.ITEM_HANDLER, Direction.NORTH).orElse(null), new ItemStack(Items.SHULKER_BOX), false);
+            if (!boxLeft.isEmpty()) { helper.fail("the Storage refused a shulker box (a chest takes one)", pos); return; }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A Machine Pipe refuses a nested item (an old world's): its own checks, its item handler, the
+     * GUI's slot, and a hopper standing on it (which keeps the item). An ordinary machine item (a
+     * pipe carrying its hopper) goes in.
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 120)
+    public static void pipeRefusesNestedItemsOnly(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 1, 2), above = pos.above();
+        helper.setBlock(pos, ModBlocks.MACHINE_BLOCK.get());
+        ((MachineFrameBlockEntity) helper.getBlockEntity(pos)).setItem(0, new ItemStack(Items.HOPPER));
+        com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity pipe = (com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity) helper.getBlockEntity(pos);
+        ItemStack loaded = loadedMachineItem(helper);
+        ItemStack nested = nestedMachineItem(helper);
+        helper.setBlock(above, Blocks.HOPPER);
+        net.minecraft.world.level.block.entity.HopperBlockEntity hopper =
+                (net.minecraft.world.level.block.entity.HopperBlockEntity) helper.getBlockEntity(above);
+        hopper.setItem(0, nested.copy());
+
+        int transit = com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity.TRANSIT_SLOT;
+        if (pipe.canPlaceItem(transit, nested) || pipe.canPlaceItemThroughFace(transit, nested, Direction.NORTH)) {
+            helper.fail("the pipe says it takes a nested item", pos); return;
+        }
+        ItemStack rest = net.minecraftforge.items.ItemHandlerHelper.insertItemStacked(pipe.getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.ITEM_HANDLER, Direction.NORTH).orElse(null), nested.copy(), false);
+        if (!ItemStack.matches(rest, nested) || pipe.hasTransitItem()) { helper.fail("the pipe's item handler took a nested item (left over: " + rest + ")", pos); return; }
+        Player player = mockPlayer(helper, false);
+        com.ideomancer.ideomod.block.machine.MachineFrameMenu menu =
+                new com.ideomancer.ideomod.block.machine.MachineFrameMenu(1, player.getInventory(), helper.absolutePos(pos));
+        net.minecraft.world.inventory.Slot guiSlot = menu.getSlot(com.ideomancer.ideomod.block.machine.MachineFrameMenu.TRANSIT_SLOT_INDEX);
+        if (guiSlot.mayPlace(nested)) { helper.fail("the GUI's pipe slot takes a nested item", pos); return; }
+        if (!guiSlot.mayPlace(loaded)) { helper.fail("the GUI's pipe slot refuses a pipe's item carrying its hopper", pos); return; }
+
+        helper.runAfterDelay(30, () -> {
+            if (pipe.hasTransitItem()) { helper.fail("the hopper put " + pipe.getTransitItem() + " into the pipe", pos); return; }
+            if (!ItemStack.matches(hopper.getItem(0), nested)) { helper.fail("the refused item did not stay in the hopper: " + hopper.getItem(0), above); return; }
+            hopper.setItem(0, ItemStack.EMPTY);
+            ItemStack left = net.minecraftforge.items.ItemHandlerHelper.insertItemStacked(pipe.getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.ITEM_HANDLER, Direction.NORTH).orElse(null), loaded.copy(), false);
+            if (!left.isEmpty() || !ItemStack.matches(pipe.getTransitItem(), loaded)) {
+                helper.fail("the pipe refused a pipe's item carrying its hopper (in transit: " + pipe.getTransitItem() + ")", pos); return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * The Placer refuses a nested item (its own check, a hopper, an item handler, its GUI). An
+     * ordinary machine item (a pipe carrying its hopper) goes in, and the Placer places it: a
+     * Machine Pipe with its hopper in the slot.
+     */
+    @GameTest(template = EMPTY)
+    public static void placerRefusesNestedItemsOnly(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 1, 2), target = pos.above();
+        helper.setBlock(target, Blocks.AIR);
+        helper.setBlock(pos, placerFacing(Direction.UP));
+        com.ideomancer.ideomod.block.PlacerBlockEntity placer = (com.ideomancer.ideomod.block.PlacerBlockEntity) helper.getBlockEntity(pos);
+        ItemStack loaded = loadedMachineItem(helper);
+        ItemStack nested = nestedMachineItem(helper);
+        if (placer.canPlaceItem(0, nested)) { helper.fail("the Placer says it takes a nested item", pos); return; }
+        ItemStack rest = net.minecraft.world.level.block.entity.HopperBlockEntity.addItem(null, placer, nested.copy(), Direction.UP);   // what a hopper does
+        if (!ItemStack.matches(rest, nested) || !placer.isEmpty()) { helper.fail("a hopper put a nested item into the Placer", pos); return; }
+        // The Placer registers no item handler of its own; another mod reaching it wraps it as below.
+        net.minecraftforge.items.IItemHandler handler = new net.minecraftforge.items.wrapper.InvWrapper(placer);
+        rest = net.minecraftforge.items.ItemHandlerHelper.insertItemStacked(handler, nested.copy(), false);
+        if (!ItemStack.matches(rest, nested) || !placer.isEmpty()) { helper.fail("an item handler put a nested item into the Placer", pos); return; }
+        Player player = mockPlayer(helper, false);
+        net.minecraft.world.inventory.AbstractContainerMenu menu = placer.createMenu(1, player.getInventory(), player);
+        if (menu == null) { helper.fail("the Placer has no menu", pos); return; }
+        if (menu.getSlot(0).mayPlace(nested)) { helper.fail("the Placer's GUI takes a nested item", pos); return; }
+        if (!menu.getSlot(0).mayPlace(loaded)) { helper.fail("the Placer's GUI refuses a pipe's item carrying its hopper", pos); return; }
+        if (!net.minecraft.world.level.block.entity.HopperBlockEntity.addItem(null, placer, loaded.copy(), Direction.UP).isEmpty()
+                || placer.countItem(ModItems.MACHINE_PIPE.get()) != 1) {
+            helper.fail("the Placer refused a pipe's item carrying its hopper", pos); return;
+        }
+        if (!com.ideomancer.ideomod.block.PlacerBlock.place(helper.getLevel(), helper.absolutePos(pos), Direction.UP)
+                || !helper.getBlockState(target).is(ModBlocks.MACHINE_PIPE.get())
+                || !(helper.getLevel().getBlockEntity(helper.absolutePos(target)) instanceof MachineFrameBlockEntity placed)
+                || !placed.getItem(0).is(Items.HOPPER)) {
+            helper.fail("the Placer did not place the pipe with its hopper (there: " + helper.getBlockState(target).getBlock() + ")", target); return;
+        }
+        helper.succeed();
+    }
+
+    /**
+     * A world from before this rule can hold nested items. They load and save as they are, and the
+     * machine still drops with them inside; the drop just cannot go into another machine slot.
+     */
+    @GameTest(template = EMPTY)
+    public static void nestedItemsFromOldWorldsLoadButNestNoFurther(GameTestHelper helper) {
+        BlockPos first = new BlockPos(1, 1, 2), second = new BlockPos(3, 1, 2), third = new BlockPos(5, 1, 2);
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        ItemStack loaded = loadedMachineItem(helper);
+        for (BlockPos pos : new BlockPos[] {first, second, third}) helper.setBlock(pos, ModBlocks.MACHINE_BLOCK.get());
+        MachineFrameBlockEntity a = (MachineFrameBlockEntity) helper.getBlockEntity(first);
+        a.setItem(0, loaded.copy());                       // as an old world has it: set directly, not through a slot
+        MachineFrameBlockEntity b = (MachineFrameBlockEntity) helper.getBlockEntity(second);
+        b.load(a.saveWithoutMetadata());
+        if (!ItemStack.matches(b.getItem(0), loaded)) { helper.fail("saved and loaded, the nested item became " + b.getItem(0), second); return; }
+
+        List<ItemStack> drops = Block.getDrops(helper.getBlockState(second), level, helper.absolutePos(second), b);
+        if (drops.size() != 1 || !ItemStack.matches(slotItemCarriedBy(helper, drops.get(0)), loaded)) { helper.fail("the machine holding a nested item drops " + drops, second); return; }
+        ItemStack nested = drops.get(0);
+        if (com.ideomancer.ideomod.util.ContainerNesting.fitsInsideContainerItems(nested)) { helper.fail("an item nested two deep says it fits inside container items"); return; }
+        MachineFrameBlockEntity c = (MachineFrameBlockEntity) helper.getBlockEntity(third);
+        if (c.canPlaceItem(0, nested) || c.canPlaceItemThroughFace(0, nested, Direction.UP)) { helper.fail("a machine slot takes an item nested two deep", third); return; }
+        helper.succeed();
+    }
+
+    /**
+     * What every client near a machine is sent leaves out what only the open GUI shows: a Storage's
+     * nine slots and a pipe's item in transit. Reading that update does not empty them. The machine
+     * slot's item is still sent, but a nested one (an old world) goes without what it carries.
+     */
+    @GameTest(template = EMPTY)
+    public static void machineUpdateTagsLeaveOutContents(GameTestHelper helper) {
+        BlockPos storagePos = new BlockPos(1, 1, 2), pipePos = new BlockPos(3, 1, 2), basePos = new BlockPos(5, 1, 2);
+
+        var storage = placeStorage(helper, storagePos, 5);
+        net.minecraft.nbt.CompoundTag tag = storage.getUpdateTag();
+        if (tag.contains("Storage")) { helper.fail("a Storage's update tag carries its contents: " + tag, storagePos); return; }
+        storage.handleUpdateTag(tag);
+        if (cobbleIn(storage) != 5 || !storage.getItem(0).is(Items.BARREL)) {
+            helper.fail("reading its update tag left the Storage with " + cobbleIn(storage) + " cobblestone and " + storage.getItem(0) + " in its slot", storagePos); return;
+        }
+        net.minecraft.nbt.CompoundTag saved = storage.saveWithoutMetadata();
+        storage.load(saved);
+        if (cobbleIn(storage) != 5) { helper.fail("saved and loaded, the Storage holds " + cobbleIn(storage) + " cobblestone", storagePos); return; }
+
+        helper.setBlock(pipePos, ModBlocks.MACHINE_BLOCK.get());
+        ((MachineFrameBlockEntity) helper.getBlockEntity(pipePos)).setItem(0, new ItemStack(Items.HOPPER));
+        com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity pipe = (com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity) helper.getBlockEntity(pipePos);
+        pipe.setTransitItem(new ItemStack(Items.IRON_INGOT, 3));
+        tag = pipe.getUpdateTag();
+        if (tag.contains("TransitItem")) { helper.fail("a pipe's update tag carries its item in transit: " + tag, pipePos); return; }
+        pipe.handleUpdateTag(tag);
+        if (pipe.getTransitItem().getCount() != 3 || !pipe.getItem(0).is(Items.HOPPER)) {
+            helper.fail("reading its update tag left the pipe with " + pipe.getTransitItem() + " in transit and " + pipe.getItem(0) + " in its slot", pipePos); return;
+        }
+
+        helper.setBlock(basePos, ModBlocks.MACHINE_BLOCK.get());
+        MachineFrameBlockEntity base = (MachineFrameBlockEntity) helper.getBlockEntity(basePos);
+        base.setItem(0, loadedMachineItem(helper));     // nested, as an old world may hold
+        tag = base.getUpdateTag();
+        String sent = tag.getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND).toString();
+        if (!sent.contains("ideomod:machine_pipe") || sent.contains("minecraft:hopper")) {
+            helper.fail("a nested slot item is sent to clients as " + sent, basePos); return;
+        }
+        helper.succeed();
+    }
+
+    // ==================== A moving block destroyed mid-move drops what it carries (2026-11-26) ====================
+
+    /** The item stacks lying within 3 blocks of a test position, as sorted lines "id xN {carried data}". Pistons and redstone blocks (the test's own parts) are left out. */
+    private static List<String> dropsNear(GameTestHelper helper, BlockPos pos, boolean remove) {
+        var box = new net.minecraft.world.phys.AABB(helper.absolutePos(pos)).inflate(3);
+        java.util.Map<String, Integer> counts = new java.util.TreeMap<>();
+        for (net.minecraft.world.entity.item.ItemEntity entity : helper.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
+            ItemStack stack = entity.getItem();
+            if (!stack.is(Items.PISTON) && !stack.is(Items.REDSTONE_BLOCK)) {
+                net.minecraft.nbt.CompoundTag data = stack.getTagElement("BlockEntityTag");
+                String key = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()) + (data == null ? "" : " " + data);
+                counts.merge(key, stack.getCount(), Integer::sum);
+            }
+            if (remove) entity.discard();
+        }
+        List<String> lines = new ArrayList<>();
+        counts.forEach((key, count) -> {
+            int space = key.indexOf(' ');
+            lines.add(space < 0 ? key + " x" + count : key.substring(0, space) + " x" + count + key.substring(space));
+        });
+        return lines;
+    }
+
+    /**
+     * Destroys a block twice, standing still and while a piston is moving it, and expects the same
+     * items on the ground both times (the block's item with what it carries, and what it spills),
+     * once each, with no saved move data left behind.
+     *
+     * @param place    puts the block, with its contents, at a position
+     * @param destroy  destroys the block at an absolute position (an explosion, a command's "destroy")
+     * @param expected parts that must be among the dropped lines
+     */
+    private static void destroyedMidMoveDropsAsAtRest(GameTestHelper helper, java.util.function.Consumer<BlockPos> place,
+                                                      java.util.function.Consumer<BlockPos> destroy, String... expected) {
+        BlockPos from = new BlockPos(2, 2, 3), to = new BlockPos(2, 3, 3);
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        String dimension = level.dimension().location().toString();
+        List<List<String>> atRest = new ArrayList<>();
+        boolean[] hit = {false}, armed = {false};
+
+        for (int y = 0; y <= 4; y++) helper.setBlock(2, y, 3, Blocks.AIR);
+        place.accept(to);
+        helper.runAfterDelay(2, () -> destroy.accept(helper.absolutePos(to)));
+        helper.runAfterDelay(8, () -> {
+            atRest.add(dropsNear(helper, to, true));
+            for (int y = 0; y <= 4; y++) helper.setBlock(2, y, 3, Blocks.AIR);
+            place.accept(from);
+            helper.setBlock(2, 1, 3, Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        });
+        helper.runAfterDelay(10, () -> {
+            dropsNear(helper, to, true);
+            armed[0] = true;
+            helper.setBlock(2, 0, 3, Blocks.REDSTONE_BLOCK);
+        });
+        helper.onEachTick(() -> {
+            if (!armed[0] || hit[0]) return;
+            BlockPos abs = helper.absolutePos(to);
+            if (!(level.getBlockEntity(abs) instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity)) return;
+            hit[0] = true;
+            destroy.accept(abs);
+        });
+        helper.runAfterDelay(24, () -> {
+            if (!hit[0]) { helper.fail("never caught the block mid-move", to); return; }
+            List<String> still = atRest.get(0), moving = dropsNear(helper, to, false);
+            for (String part : expected) {
+                if (still.stream().noneMatch(line -> line.contains(part))) { helper.fail("destroyed standing still it dropped " + still + ", expected " + part, to); return; }
+            }
+            if (!moving.equals(still)) { helper.fail("destroyed mid-move it dropped " + moving + "; standing still it drops " + still, to); return; }
+            if (com.ideomancer.ideomod.block.movement.MovingBlockEntityData.hasPending(dimension, helper.absolutePos(to))) {
+                helper.fail("the destroyed block's move data is still waiting", to); return;
+            }
+            if (!helper.getBlockState(to).isAir()) { helper.fail("the destroyed block is back: " + helper.getBlockState(to).getBlock(), to); return; }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Blows up the block at a position, with every drop kept (TNT's kind of explosion).
+     *
+     * A block in mid-move has no blast resistance, so a real explosion small enough to stay inside
+     * the test destroys it. The same block standing still withstands one that small, and a bigger
+     * one would reach the tests around this one: it is handed the explosion's hit directly, the way
+     * an explosion does for each block it destroys (drops collected, the block removed, the drops
+     * popped out at the block).
+     */
+    private static void explodeAt(GameTestHelper helper, BlockPos abs) {
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        double x = abs.getX() + 0.5, y = abs.getY() + 0.5, z = abs.getZ() + 0.5;
+        if (level.getBlockState(abs).is(Blocks.MOVING_PISTON)) {
+            level.explode(null, x, y, z, 1.0F, net.minecraft.world.level.Level.ExplosionInteraction.TNT);
+            return;
+        }
+        net.minecraft.world.level.Explosion blast = new net.minecraft.world.level.Explosion(
+                level, null, x, y, z, 1.0F, false, net.minecraft.world.level.Explosion.BlockInteraction.DESTROY);
+        BlockState state = level.getBlockState(abs);
+        List<ItemStack> drops = new ArrayList<>(state.getDrops(new net.minecraft.world.level.storage.loot.LootParams.Builder(level)
+                .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN, net.minecraft.world.phys.Vec3.atCenterOf(abs))
+                .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL, ItemStack.EMPTY)
+                .withOptionalParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_ENTITY,
+                        state.hasBlockEntity() ? level.getBlockEntity(abs) : null)));
+        state.onBlockExploded(level, abs, blast);
+        for (ItemStack drop : drops) Block.popResource(level, abs, drop);
+    }
+
+    /** A Machine Pipe blown up while a piston moves it: the pipe's item with its hopper, and the item that was in transit. */
+    @GameTest(template = EMPTY)
+    public static void explodedMovingPipeDropsWhatItCarries(GameTestHelper helper) {
+        destroyedMidMoveDropsAsAtRest(helper, pos -> {
+            helper.setBlock(pos, ModBlocks.MACHINE_BLOCK.get());
+            ((MachineFrameBlockEntity) helper.getBlockEntity(pos)).setItem(0, new ItemStack(Items.HOPPER));
+            ((com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity) helper.getBlockEntity(pos)).setTransitItem(new ItemStack(Items.IRON_INGOT, 3));
+        }, abs -> explodeAt(helper, abs), "ideomod:machine_pipe x1", "minecraft:hopper", "minecraft:iron_ingot x3");
+    }
+
+    /** A Machine Storage blown up while a piston moves it: the Storage's item with its barrel, and the items it held. */
+    @GameTest(template = EMPTY)
+    public static void explodedMovingStorageDropsWhatItCarries(GameTestHelper helper) {
+        destroyedMidMoveDropsAsAtRest(helper, pos -> placeStorage(helper, pos, 7),
+                abs -> explodeAt(helper, abs), "ideomod:machine_storage x1", "minecraft:barrel", "minecraft:cobblestone x7");
+    }
+
+    /** A framed block blown up while a piston moves it: the framed block's item with its inner block. */
+    @GameTest(template = EMPTY)
+    public static void explodedMovingFramedBlockDropsWithItsInnerBlock(GameTestHelper helper) {
+        destroyedMidMoveDropsAsAtRest(helper, pos -> {
+            helper.setBlock(pos, ModBlocks.IRON_FRAMED_BLOCK.get());
+            ((FramedBlockEntity) helper.getBlockEntity(pos)).setInnerBlock(new ResourceLocation("minecraft", "stone"));
+        }, abs -> explodeAt(helper, abs), "ideomod:iron_framed_block x1", "minecraft:stone");
+    }
+
+    /** A Placer blown up while a piston moves it: the Placer's item, and the items it held. */
+    @GameTest(template = EMPTY)
+    public static void explodedMovingPlacerDropsWhatItCarries(GameTestHelper helper) {
+        destroyedMidMoveDropsAsAtRest(helper, pos -> {
+            helper.setBlock(pos, placerFacing(Direction.NORTH));
+            ((com.ideomancer.ideomod.block.PlacerBlockEntity) helper.getBlockEntity(pos)).setItem(4, new ItemStack(Items.GLASS, 7));
+        }, abs -> explodeAt(helper, abs), "ideomod:placer x1", "minecraft:glass x7");
+    }
+
+    /** The same for a moving Machine Storage destroyed the way "/setblock ... destroy" and mobs that break blocks do it. */
+    @GameTest(template = EMPTY)
+    public static void destroyedMovingStorageDropsWhatItCarries(GameTestHelper helper) {
+        destroyedMidMoveDropsAsAtRest(helper, pos -> placeStorage(helper, pos, 7),
+                abs -> helper.getLevel().destroyBlock(abs, true), "ideomod:machine_storage x1", "minecraft:barrel", "minecraft:cobblestone x7");
+    }
+
+    /**
+     * Other ends a move can come to. The piston broken mid-move: the block still lands, with what it
+     * carries. The moving block replaced outright (a plain "/setblock"): nothing drops, as for any
+     * block replaced that way, and no move data is left waiting for whatever is put there next.
+     */
+    @GameTest(template = EMPTY)
+    public static void movingStorageWhosePistonBreaksOrThatIsReplaced(GameTestHelper helper) {
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        String dimension = level.dimension().location().toString();
+        BlockPos[] to = {new BlockPos(1, 3, 3), new BlockPos(5, 3, 3)};
+        boolean[] hit = {false, false};
+        for (BlockPos landing : to) {
+            for (int y = 0; y <= 4; y++) helper.setBlock(landing.getX(), y, 3, Blocks.AIR);
+            placeStorage(helper, landing.below(), 7);
+            helper.setBlock(landing.below(2), Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        }
+        helper.runAfterDelay(2, () -> { for (BlockPos landing : to) helper.setBlock(landing.below(3), Blocks.REDSTONE_BLOCK); });
+        helper.onEachTick(() -> {
+            for (int i = 0; i < 2; i++) {
+                BlockPos abs = helper.absolutePos(to[i]);
+                if (hit[i] || !(level.getBlockEntity(abs) instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity)) continue;
+                hit[i] = true;
+                if (i == 0) level.destroyBlock(abs.below(2), true);          // the piston's base
+                else level.setBlock(abs, Blocks.AIR.defaultBlockState(), 3); // the moving block itself
+            }
+        });
+        helper.runAfterDelay(16, () -> {
+            if (!hit[0] || !hit[1]) { helper.fail("never caught the Storages mid-move"); return; }
+            if (!(level.getBlockEntity(helper.absolutePos(to[0])) instanceof com.ideomancer.ideomod.block.machine.MachineStorageBlockEntity landed)
+                    || cobbleIn(landed) != 7 || !landed.getItem(0).is(Items.BARREL)) {
+                helper.fail("its piston broken mid-move, the Storage did not land with its contents (there: " + helper.getBlockState(to[0]).getBlock() + ")", to[0]); return;
+            }
+            if (!helper.getBlockState(to[1]).isAir()) { helper.fail("the replaced moving block is back: " + helper.getBlockState(to[1]).getBlock(), to[1]); return; }
+            for (net.minecraft.world.entity.item.ItemEntity entity : level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    new net.minecraft.world.phys.AABB(helper.absolutePos(to[1])).inflate(1.5))) {
+                if (entity.getItem().is(ModItems.MACHINE_STORAGE.get()) || entity.getItem().is(Items.COBBLESTONE)) {
+                    helper.fail("a moving block replaced outright dropped " + entity.getItem(), to[1]); return;
+                }
+            }
+            if (com.ideomancer.ideomod.block.movement.MovingBlockEntityData.hasPending(dimension, helper.absolutePos(to[1]))) {
+                helper.fail("the replaced block's move data is still waiting", to[1]); return;
+            }
+            helper.succeed();
+        });
+    }
+
     // ==================== Known Issue #6 ====================
 
     /** The ring of Pulsers, in signal order, around a 3x3 square at y=1 (z 2..4). */
@@ -309,7 +1571,7 @@ public class IdeomodGameTests {
                 if (TRACE) {
                     BlockPos tp = helper.absolutePos(new BlockPos(RING[i][0], 1, RING[i][1] + dz));
                     if (helper.getLevel().getBlockEntity(tp) instanceof MachineFrameBlockEntity tbe) {
-                        Ideomod.LOGGER.info("[TRACE p{} t={} dz={}] #{} on={} in={} low={} left={}", pistonTick, helper.getTick(), dz, i, now,
+                        Ideomod.LOGGER.info("[TRACE p{} t={} dz={}] #{} {} on={} in={} low={} left={}", pistonTick, helper.getTick(), dz, i, tp.toShortString(), now,
                                 tbe.getInputFace(), tbe.isInputWasLow(), tbe.getPulserTicksRemaining());
                     }
                 }
@@ -347,6 +1609,7 @@ public class IdeomodGameTests {
         });
     }
 
+
     // ==================== Machine Base look ====================
 
     /**
@@ -379,7 +1642,7 @@ public class IdeomodGameTests {
         });
     }
 
-    // ==================== Frame metals (fixed 2026-10-25) ====================
+    // ==================== Frame metals ====================
 
     /**
      * A copper frame touching both an iron frame and a copper path from the same
@@ -406,7 +1669,7 @@ public class IdeomodGameTests {
         });
     }
 
-    // ==================== Transmitter strength (fixed 2026-10-25) ====================
+    // ==================== Transmitter strength ====================
 
     /**
      * Machine redstone blocks read a Transmitter receiver at its real strength
@@ -680,7 +1943,7 @@ public class IdeomodGameTests {
         });
     }
 
-    // ==================== Sympathetic links and the push limit (the Ideomancer, 2026-10-25) ====================
+    // ==================== Sympathetic links and the push limit ====================
     // Run in their own batch: they lower the global push limit to 3 (a 7x7 test area cannot
     // hold 12-block lines) and must not overlap other tests that move bigger groups.
 
@@ -752,6 +2015,179 @@ public class IdeomodGameTests {
         });
     }
 
+    // ==================== Machine Counter (2026-10-25) ====================
+
+    /**
+     * N = 3: six input pulses give two output pulses, on the 3rd and the 6th. A Toggle behind the
+     * Counter shows them: on after pulse 3, still on after 5, off after 6.
+     *
+     *   [redstone block, pulsed] [Counter] [Toggle]
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 120)
+    public static void counterFiresEveryNthPulse(GameTestHelper helper) {
+        BlockPos power = new BlockPos(1, 1, 2), counter = new BlockPos(2, 1, 2), toggle = new BlockPos(3, 1, 2);
+        for (int x = 0; x <= 4; x++) helper.setBlock(x, 1, 2, Blocks.AIR);
+        helper.setBlock(counter, ModBlocks.MACHINE_COUNTER.get());
+        helper.setBlock(toggle, ModBlocks.MACHINE_TOGGLE.get());
+        if (!(helper.getBlockEntity(counter) instanceof MachineFrameBlockEntity c)
+                || !(helper.getBlockEntity(toggle) instanceof MachineFrameBlockEntity t)) { helper.fail("no block entities"); return; }
+        c.setItemDirect(new ItemStack(Items.NOTE_BLOCK));
+        c.setCounterTarget(3);
+        c.setInputWasLow(true);
+        t.setInputWasLow(true);
+        List<String> problems = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            int start = 5 + i * 10;
+            helper.runAfterDelay(start, () -> helper.setBlock(power, Blocks.REDSTONE_BLOCK));
+            helper.runAfterDelay(start + 5, () -> helper.setBlock(power, Blocks.AIR));
+            int pulse = i + 1;
+            helper.runAfterDelay(start + 9, () -> {
+                boolean on = helper.getBlockState(toggle).getValue(com.ideomancer.ideomod.block.machine.MachineToggleBlock.POWERED);
+                boolean expect = pulse >= 3 && pulse < 6;
+                if (on != expect) problems.add("after pulse " + pulse + " the Toggle is " + (on ? "on" : "off") + " (count " + c.getCounterCount() + ")");
+            });
+        }
+        helper.runAfterDelay(70, () -> {
+            if (c.getCounterCount() != 0) problems.add("count left at " + c.getCounterCount());
+            if (problems.isEmpty()) helper.succeed(); else helper.fail(String.join("; ", problems));
+        });
+    }
+
+    /** A piston moves a Counter part-way through its count; the count and N travel with it. */
+    @GameTest(template = EMPTY)
+    public static void counterKeepsItsCountWhenMoved(GameTestHelper helper) {
+        for (int x = 0; x <= 4; x++) helper.setBlock(x, 1, 2, Blocks.AIR);
+        helper.setBlock(1, 1, 2, Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+        helper.setBlock(2, 1, 2, ModBlocks.MACHINE_COUNTER.get());
+        if (helper.getBlockEntity(new BlockPos(2, 1, 2)) instanceof MachineFrameBlockEntity c) {
+            c.setItemDirect(new ItemStack(Items.NOTE_BLOCK));
+            c.setCounterTarget(19);
+            c.setCounterCount(7);
+        }
+        helper.runAfterDelay(2, () -> helper.setBlock(0, 1, 2, Blocks.REDSTONE_BLOCK));
+        helper.runAfterDelay(8, () -> {
+            BlockPos moved = new BlockPos(3, 1, 2);
+            if (!(helper.getBlockEntity(moved) instanceof MachineFrameBlockEntity c) || !helper.getBlockState(moved).is(ModBlocks.MACHINE_COUNTER.get())) {
+                helper.fail("Counter not moved", moved); return;
+            }
+            if (c.getCounterTarget() != 19 || c.getCounterCount() != 7) { helper.fail("after the move: " + c.getCounterCount() + " of " + c.getCounterTarget(), moved); return; }
+            helper.succeed();
+        });
+    }
+
+    /** A Note Block in a Machine Base makes a Machine Counter. */
+    @GameTest(template = EMPTY)
+    public static void noteBlockMakesACounter(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 1, 2);
+        helper.setBlock(pos, ModBlocks.MACHINE_BLOCK.get());
+        if (helper.getBlockEntity(pos) instanceof MachineFrameBlockEntity be) be.setItem(0, new ItemStack(Items.NOTE_BLOCK));
+        helper.runAfterDelay(1, () -> {
+            if (helper.getBlockState(pos).is(ModBlocks.MACHINE_COUNTER.get())) helper.succeed();
+            else helper.fail("a Machine Base given a Note Block became " + helper.getBlockState(pos).getBlock(), pos);
+        });
+    }
+
+    /**
+     * A powered Machine Base does not pass redstone on (the Ideomancer's call): a lamp behind it
+     * stays dark. Control lane: stone does carry it.
+     *
+     *   [lamp] [Machine Base / stone] [repeater, pointing west] [redstone block]
+     */
+    @GameTest(template = EMPTY)
+    public static void machineFrameDoesNotCarryRedstone(GameTestHelper helper) {
+        BlockState repeater = Blocks.REPEATER.defaultBlockState().setValue(RepeaterBlock.FACING, Direction.EAST);
+        net.minecraft.world.level.block.Block[] middles = {ModBlocks.MACHINE_BLOCK.get(), Blocks.STONE};
+        for (int lane = 0; lane < 2; lane++) {
+            int z = 1 + lane * 2;
+            for (int x = 0; x <= 5; x++) { helper.setBlock(x, 0, z, Blocks.STONE); helper.setBlock(x, 1, z, Blocks.AIR); } // the repeater needs a floor
+            helper.setBlock(1, 1, z, Blocks.REDSTONE_LAMP);
+            helper.setBlock(2, 1, z, middles[lane]);
+            helper.setBlock(3, 1, z, repeater);
+            helper.setBlock(4, 1, z, Blocks.REDSTONE_BLOCK);
+        }
+        helper.runAfterDelay(6, () -> {
+            if (!helper.getBlockState(new BlockPos(1, 1, 3)).getValue(RedstoneLampBlock.LIT)) { helper.fail("control: stone should light its lamp"); return; }
+            if (helper.getBlockState(new BlockPos(1, 1, 1)).getValue(RedstoneLampBlock.LIT)) { helper.fail("a powered Machine Base lit the lamp behind it"); return; }
+            if (!helper.getBlockState(new BlockPos(2, 1, 1)).getValue(MachineFrameBlock.POWERED)) { helper.fail("the Machine Base should still see the power itself"); return; }
+            helper.succeed();
+        });
+    }
+
+    // ==================== Placer (2026-10-25) ====================
+
+    private static net.minecraft.world.level.block.state.BlockState placerFacing(Direction d) {
+        return ModBlocks.PLACER.get().defaultBlockState().setValue(com.ideomancer.ideomod.block.PlacerBlock.FACING, d);
+    }
+
+    /**
+     * Each rising edge places one block from the first slot holding a block (an empty slot
+     * and a stick are skipped), and nothing while the space in front is taken.
+     *
+     *   [redstone block] [Placer, facing east] [target]
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 120)
+    public static void placerPlacesFromFirstBlockSlot(GameTestHelper helper) {
+        BlockPos placer = new BlockPos(1, 1, 2), target = new BlockPos(2, 1, 2), power = new BlockPos(0, 1, 2);
+        for (int x = 0; x <= 3; x++) helper.setBlock(x, 1, 2, Blocks.AIR); // the empty template does not clear what a test before left here
+        helper.setBlock(placer, placerFacing(Direction.EAST));
+        if (!(helper.getBlockEntity(placer) instanceof com.ideomancer.ideomod.block.PlacerBlockEntity be)) { helper.fail("no Placer block entity", placer); return; }
+        be.setItem(1, new ItemStack(Items.STICK));
+        be.setItem(2, new ItemStack(Items.STONE, 2));
+        be.setItem(3, new ItemStack(Items.OAK_LOG));
+        List<String> problems = new ArrayList<>();
+        // runAfterDelay keys its schedule by the Runnable, so each call needs its own lambda
+        java.util.function.IntConsumer on = t -> helper.runAfterDelay(t, () -> helper.setBlock(power, Blocks.REDSTONE_BLOCK));
+        java.util.function.IntConsumer off = t -> helper.runAfterDelay(t, () -> helper.setBlock(power, Blocks.AIR));
+        on.accept(5);
+        helper.runAfterDelay(15, () -> {
+            if (!helper.getBlockState(target).is(Blocks.STONE)) problems.add("1st pulse placed " + helper.getBlockState(target));
+            if (be.getItem(2).getCount() != 1) problems.add("stone left " + be.getItem(2).getCount());
+            if (!be.getItem(1).is(Items.STICK)) problems.add("the stick was used");
+        });
+        off.accept(16);
+        on.accept(25);                                      // space taken: nothing happens
+        helper.runAfterDelay(35, () -> {
+            if (be.getItem(2).getCount() != 1) problems.add("placed into a taken space");
+        });
+        off.accept(36);
+        helper.runAfterDelay(40, () -> helper.setBlock(target, Blocks.AIR));
+        on.accept(45);
+        off.accept(55);
+        helper.runAfterDelay(60, () -> helper.setBlock(target, Blocks.AIR));
+        on.accept(65);                                      // stone used up: the log, laid along the Placer's axis
+        helper.runAfterDelay(75, () -> {
+            var st = helper.getBlockState(target);
+            if (!st.is(Blocks.OAK_LOG)) problems.add("4th pulse placed " + st + " (expected the log)");
+            else if (st.getValue(net.minecraft.world.level.block.RotatedPillarBlock.AXIS) != Direction.Axis.X) problems.add("log not along the Placer's axis: " + st);
+            if (!be.getItem(2).isEmpty() || !be.getItem(3).isEmpty()) problems.add("slots after: " + be.getItem(2) + ", " + be.getItem(3));
+            if (problems.isEmpty()) helper.succeed(); else helper.fail(String.join("; ", problems));
+        });
+    }
+
+    /** A piston pushes the Placer with its items inside, and nothing spills out. */
+    @GameTest(template = EMPTY)
+    public static void placerMovesWithItsItems(GameTestHelper helper) {
+        BlockPos placer = new BlockPos(2, 1, 2);
+        for (int x = 0; x <= 4; x++) helper.setBlock(x, 1, 2, Blocks.AIR);
+        helper.setBlock(1, 1, 2, Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+        helper.setBlock(placer, placerFacing(Direction.UP));
+        if (helper.getBlockEntity(placer) instanceof com.ideomancer.ideomod.block.PlacerBlockEntity be) {
+            be.setItem(0, new ItemStack(Items.COBBLESTONE, 5));
+            be.setItem(8, new ItemStack(Items.GLASS, 7));
+        }
+        helper.runAfterDelay(2, () -> helper.setBlock(0, 1, 2, Blocks.REDSTONE_BLOCK));
+        helper.runAfterDelay(8, () -> {
+            BlockPos moved = new BlockPos(3, 1, 2);
+            if (!helper.getBlockState(moved).is(ModBlocks.PLACER.get())) { helper.fail("Placer not pushed", moved); return; }
+            if (!(helper.getBlockEntity(moved) instanceof com.ideomancer.ideomod.block.PlacerBlockEntity be)) { helper.fail("no block entity after the move", moved); return; }
+            if (be.getItem(0).getCount() != 5 || be.getItem(8).getCount() != 7) { helper.fail("items after the move: " + be.getItem(0) + ", " + be.getItem(8), moved); return; }
+            var box = new net.minecraft.world.phys.AABB(helper.absolutePos(BlockPos.ZERO)).inflate(8);
+            int spilled = helper.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box).size();
+            if (spilled > 0) { helper.fail(spilled + " item(s) spilled during the move"); return; }
+            helper.succeed();
+        });
+    }
+
     // ==================== Server config sent to clients (fixed 2026-10-25) ====================
 
     /**
@@ -791,33 +2227,42 @@ public class IdeomodGameTests {
         else helper.succeed();
     }
 
-    // ==================== Fluid Pipe drop (fixed 2026-10-25) ====================
+    // ==================== Fluid Pipe: broken, it leaves its fluid behind (2026-11-26) ====================
 
     /**
-     * A full Fluid Pipe that is broken drops as a Fluid Pipe holding its water bucket; placed
-     * again (load the drop's BlockEntityTag, then setPlacedBy, as a BlockItem does) it must
-     * still be a Fluid Pipe full of water, not a plain Machine Base. A Machine Base given a
-     * water bucket becomes a full Fluid Pipe too.
+     * A full Fluid Pipe asked for its drops gives an EMPTY Fluid Pipe (its item carries an empty
+     * bucket; until 2026-11-26 it carried the full one and placed back full). Placed again (load
+     * the drop's BlockEntityTag, then setPlacedBy, as a BlockItem does) it is an empty Fluid
+     * Pipe. Two things still make a full pipe: a Fluid Pipe item from before the change, which
+     * carries a full bucket, and a Machine Base given a full bucket.
      */
     @GameTest(template = EMPTY)
-    public static void fullFluidPipeSurvivesBreakAndPlace(GameTestHelper helper) {
+    public static void fullFluidPipeDropsEmptyAndFullBucketsStillMakeFullPipes(GameTestHelper helper) {
         BlockPos pos = new BlockPos(2, 1, 2);
         helper.setBlock(pos, ModBlocks.MACHINE_FLUID_PIPE.get());
         BlockPos abs = helper.absolutePos(pos);
         if (!(helper.getBlockEntity(pos) instanceof MachineFluidPipeBlockEntity pipe)) { helper.fail("no pipe", pos); return; }
         pipe.setFluidType(FluidType.WATER);
+        ItemStack olderItem = com.ideomancer.ideomod.block.machine.MachineSwapHelper.createDrop(ModBlocks.MACHINE_FLUID_PIPE.get(), pipe);
         java.util.List<ItemStack> drops = net.minecraft.world.level.block.Block.getDrops(
                 helper.getBlockState(pos), helper.getLevel(), abs, pipe);
         if (drops.size() != 1 || !drops.get(0).is(ModBlocks.MACHINE_FLUID_PIPE.get().asItem())) {
             helper.fail("full pipe dropped " + drops, pos); return;
         }
-        ItemStack drop = drops.get(0);
-        helper.setBlock(pos, Blocks.AIR);
-        helper.setBlock(pos, ModBlocks.MACHINE_FLUID_PIPE.get());
-        BlockEntity placed = helper.getBlockEntity(pos);
-        net.minecraft.nbt.CompoundTag beTag = drop.getTag() == null ? null : drop.getTag().getCompound("BlockEntityTag");
-        if (placed != null && beTag != null) placed.load(beTag);
-        helper.getBlockState(pos).getBlock().setPlacedBy(helper.getLevel(), abs, helper.getBlockState(pos), null, drop);
+        String carriedByDrop = String.valueOf(drops.get(0).getTagElement("BlockEntityTag"));
+        if (!carriedByDrop.contains("\"minecraft:bucket\"")) { helper.fail("the full pipe's drop carries " + carriedByDrop + ", expected an empty bucket", pos); return; }
+        if (pipe.getFluidType() != FluidType.WATER) { helper.fail("asking for its drops emptied the standing pipe", pos); return; }
+
+        BlockPos[] at = {pos, new BlockPos(2, 1, 4)};
+        ItemStack[] placedFrom = {drops.get(0), olderItem};
+        for (int i = 0; i < 2; i++) {
+            helper.setBlock(at[i], Blocks.AIR);
+            helper.setBlock(at[i], ModBlocks.MACHINE_FLUID_PIPE.get());
+            BlockEntity placed = helper.getBlockEntity(at[i]);
+            // as a BlockItem does on placing: merge the data the item carries into the new block entity
+            if (placed != null) net.minecraft.world.item.BlockItem.updateCustomBlockEntityTag(helper.getLevel(), null, helper.absolutePos(at[i]), placedFrom[i]);
+            helper.getBlockState(at[i]).getBlock().setPlacedBy(helper.getLevel(), helper.absolutePos(at[i]), helper.getBlockState(at[i]), null, placedFrom[i]);
+        }
 
         BlockPos frame = new BlockPos(4, 1, 2);
         helper.setBlock(frame, ModBlocks.MACHINE_BLOCK.get());
@@ -825,19 +2270,240 @@ public class IdeomodGameTests {
 
         // Checked at once: a full pipe pours its fluid out (into the next pipe, or the world) on
         // its next tick, which is right but would hide whether it was placed full.
-        {
-            BlockState st = helper.getBlockState(pos);
-            if (!st.is(ModBlocks.MACHINE_FLUID_PIPE.get())) { helper.fail("re-placed full pipe became " + st.getBlock(), pos); return; }
-            if (!(helper.getBlockEntity(pos) instanceof MachineFluidPipeBlockEntity p2) || p2.getFluidType() != FluidType.WATER
-                    || st.getValue(MachineFluidPipeBlock.FLUID_TYPE) != FluidType.WATER) {
-                helper.fail("re-placed pipe lost its water", pos); return;
+        FluidType[] expected = {FluidType.EMPTY, FluidType.WATER};
+        for (int i = 0; i < 2; i++) {
+            BlockState st = helper.getBlockState(at[i]);
+            String what = i == 0 ? "the pipe placed from the drop" : "the pipe placed from an older full item";
+            if (!st.is(ModBlocks.MACHINE_FLUID_PIPE.get())) { helper.fail(what + " became " + st.getBlock(), at[i]); return; }
+            if (!(helper.getBlockEntity(at[i]) instanceof MachineFluidPipeBlockEntity p2) || p2.getFluidType() != expected[i]
+                    || st.getValue(MachineFluidPipeBlock.FLUID_TYPE) != expected[i]) {
+                helper.fail(what + " does not hold " + expected[i], at[i]); return;
             }
-            BlockState fs = helper.getBlockState(frame);
-            if (!fs.is(ModBlocks.MACHINE_FLUID_PIPE.get()) || fs.getValue(MachineFluidPipeBlock.FLUID_TYPE) != FluidType.LAVA) {
-                helper.fail("Machine Base given a lava bucket became " + fs, frame); return;
-            }
-            helper.succeed();
         }
+        BlockState fs = helper.getBlockState(frame);
+        if (!fs.is(ModBlocks.MACHINE_FLUID_PIPE.get()) || fs.getValue(MachineFluidPipeBlock.FLUID_TYPE) != FluidType.LAVA) {
+            helper.fail("Machine Base given a lava bucket became " + fs, frame); return;
+        }
+        for (BlockPos p : at) helper.setBlock(p, Blocks.AIR);
+        helper.setBlock(frame, Blocks.AIR);
+        helper.succeed();
+    }
+
+    /** A full Fluid Pipe in a one-block pit of stone (so what it leaves behind stays put), not due to pass its fluid on. */
+    private static MachineFluidPipeBlockEntity fullFluidPipe(GameTestHelper helper, BlockPos pos, FluidType fluid, boolean pit) {
+        if (pit) {
+            helper.setBlock(pos.below(), Blocks.STONE);
+            for (Direction side : Direction.Plane.HORIZONTAL) helper.setBlock(pos.relative(side), Blocks.STONE);
+        }
+        helper.setBlock(pos, ModBlocks.MACHINE_FLUID_PIPE.get());
+        MachineFluidPipeBlockEntity pipe = (MachineFluidPipeBlockEntity) helper.getBlockEntity(pos);
+        pipe.setFluidType(fluid);
+        pipe.setTransferCooldown(200);
+        return pipe;
+    }
+
+    /** Null if a source block of the fluid stands at the position, else what stands there. */
+    private static String sourceProblem(GameTestHelper helper, BlockPos pos, FluidType fluid) {
+        net.minecraft.world.level.material.FluidState there = helper.getBlockState(pos).getFluidState();
+        boolean right = there.isSource() && there.is(fluid == FluidType.WATER
+                ? net.minecraft.world.level.material.Fluids.WATER : net.minecraft.world.level.material.Fluids.LAVA);
+        return right ? null : "where the pipe stood there is " + helper.getBlockState(pos) + ", expected a " + fluid + " source";
+    }
+
+    /** Null if the drops are one empty Fluid Pipe and nothing else (no bucket of any kind beside it), else what is wrong. */
+    private static String emptyPipeDropProblem(List<String> drops) {
+        if (drops.size() != 1 || !drops.get(0).startsWith("ideomod:machine_fluid_pipe x1 ")) return "it dropped " + drops + ", expected one Fluid Pipe";
+        return drops.get(0).contains("\"minecraft:bucket\"") ? null : "its drop carries " + drops.get(0) + ", expected an empty bucket";
+    }
+
+    /**
+     * A full Fluid Pipe broken by a player: its fluid is left where it stood, as a source block,
+     * and nothing is duplicated. In survival one empty Fluid Pipe drops (its item carries an
+     * empty bucket, no full one, and no bucket drops beside it); in creative nothing drops.
+     */
+    private static void brokenFullFluidPipeLeavesItsFluid(GameTestHelper helper, FluidType fluid, net.minecraft.world.level.GameType mode) {
+        BlockPos pos = new BlockPos(2, 2, 2);
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        fullFluidPipe(helper, pos, fluid, true);
+        net.minecraftforge.common.util.FakePlayer player = net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(level);
+        player.setGameMode(mode);
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIAMOND_PICKAXE));
+        player.gameMode.destroyBlock(helper.absolutePos(pos));
+        player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+        player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+
+        // The drops are read at once: lava left behind burns an item lying in it.
+        List<String> drops = dropsNear(helper, pos, true);
+        if (helper.getBlockState(pos).is(ModBlocks.MACHINE_FLUID_PIPE.get())) { helper.fail("the pipe was not broken", pos); return; }
+        String dropProblem = mode == net.minecraft.world.level.GameType.CREATIVE
+                ? (drops.isEmpty() ? null : "broken in creative it dropped " + drops) : emptyPipeDropProblem(drops);
+        if (dropProblem != null) { helper.fail(dropProblem, pos); return; }
+
+        helper.runAfterDelay(2, () -> {
+            String problem = sourceProblem(helper, pos, fluid);
+            List<String> later = dropsNear(helper, pos, true);
+            helper.setBlock(pos, Blocks.AIR);
+            if (problem != null) { helper.fail(problem, pos); return; }
+            if (!later.isEmpty()) { helper.fail("something more dropped afterwards: " + later, pos); return; }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = EMPTY)
+    public static void brokenFullFluidPipeLeavesWaterAndDropsEmpty(GameTestHelper helper) {
+        brokenFullFluidPipeLeavesItsFluid(helper, FluidType.WATER, net.minecraft.world.level.GameType.SURVIVAL);
+    }
+
+    @GameTest(template = EMPTY)
+    public static void brokenFullFluidPipeLeavesLavaAndDropsEmpty(GameTestHelper helper) {
+        brokenFullFluidPipeLeavesItsFluid(helper, FluidType.LAVA, net.minecraft.world.level.GameType.SURVIVAL);
+    }
+
+    @GameTest(template = EMPTY)
+    public static void fullFluidPipeBrokenInCreativeLeavesItsWater(GameTestHelper helper) {
+        brokenFullFluidPipeLeavesItsFluid(helper, FluidType.WATER, net.minecraft.world.level.GameType.CREATIVE);
+    }
+
+    /** Blown up (drops are asked for before the block goes, the other order from a player's break): the same, once. */
+    @GameTest(template = EMPTY)
+    public static void explodedFullFluidPipeLeavesWaterAndDropsEmpty(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 2, 2);
+        fullFluidPipe(helper, pos, FluidType.WATER, true);
+        explodeAt(helper, helper.absolutePos(pos));
+        String dropProblem = emptyPipeDropProblem(dropsNear(helper, pos, true));
+        if (dropProblem != null) { helper.fail("blown up, " + dropProblem, pos); return; }
+        helper.runAfterDelay(2, () -> {
+            String problem = sourceProblem(helper, pos, FluidType.WATER);
+            List<String> later = dropsNear(helper, pos, true);
+            helper.setBlock(pos, Blocks.AIR);
+            if (problem != null) { helper.fail(problem, pos); return; }
+            if (!later.isEmpty()) { helper.fail("something more dropped afterwards: " + later, pos); return; }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * An empty Fluid Pipe broken leaves nothing; and a full one turned back into a Machine Base by
+     * taking the bucket out of its slot leaves nothing either: the bucket taken out is the full
+     * one, so the fluid went with it.
+     */
+    @GameTest(template = EMPTY)
+    public static void emptyOrUnfittedFluidPipeLeavesNothingBehind(GameTestHelper helper) {
+        BlockPos broken = new BlockPos(1, 2, 2), unfitted = new BlockPos(3, 2, 2);
+        fullFluidPipe(helper, broken, FluidType.EMPTY, false);
+        helper.getLevel().destroyBlock(helper.absolutePos(broken), true);
+        MachineFluidPipeBlockEntity full = fullFluidPipe(helper, unfitted, FluidType.LAVA, false);
+        ItemStack taken = full.removeItem(0, 1);
+        if (!taken.is(Items.LAVA_BUCKET)) { helper.fail("the item taken out of a full lava pipe's slot is " + taken, unfitted); return; }
+        if (!helper.getBlockState(unfitted).is(ModBlocks.MACHINE_BLOCK.get())) {
+            helper.fail("with its bucket taken out the pipe became " + helper.getBlockState(unfitted).getBlock(), unfitted); return;
+        }
+        helper.runAfterDelay(3, () -> {
+            for (BlockPos p : BlockPos.betweenClosed(new BlockPos(0, 1, 1), new BlockPos(4, 3, 3))) {
+                if (!helper.getBlockState(p).getFluidState().isEmpty()) { helper.fail("fluid was left behind: " + helper.getBlockState(p), p.immutable()); return; }
+            }
+            if (!helper.getBlockState(broken).isAir()) { helper.fail("the broken empty pipe left " + helper.getBlockState(broken), broken); return; }
+            helper.succeed();
+        });
+    }
+
+    /** A full Fluid Pipe moved by a piston carries its fluid: it arrives full, and no fluid and no item is left anywhere. */
+    @GameTest(template = EMPTY)
+    public static void pistonMovedFullFluidPipeKeepsItsFluidAndLeavesNoneBehind(GameTestHelper helper) {
+        BlockPos from = new BlockPos(2, 2, 2), to = new BlockPos(3, 2, 2);
+        fullFluidPipe(helper, from, FluidType.WATER, false);
+        helper.setBlock(new BlockPos(1, 2, 2), Blocks.STICKY_PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+        helper.setBlock(new BlockPos(0, 2, 2), Blocks.REDSTONE_BLOCK);
+        boolean[] wentOut = {false};
+        helper.runAfterDelay(8, () -> {
+            wentOut[0] = helper.getLevel().getBlockEntity(helper.absolutePos(to)) instanceof MachineFluidPipeBlockEntity pipe
+                    && pipe.getFluidType() == FluidType.WATER;
+            helper.setBlock(new BlockPos(0, 2, 2), Blocks.AIR);
+        });
+        helper.runAfterDelay(18, () -> {
+            if (!wentOut[0]) { helper.fail("pushed, the pipe did not arrive full of water", to); return; }
+            if (!(helper.getLevel().getBlockEntity(helper.absolutePos(from)) instanceof MachineFluidPipeBlockEntity pipe)
+                    || pipe.getFluidType() != FluidType.WATER
+                    || helper.getBlockState(from).getValue(MachineFluidPipeBlock.FLUID_TYPE) != FluidType.WATER) {
+                helper.fail("pulled back, the pipe is not there full of water: " + helper.getBlockState(from), from); return;
+            }
+            for (BlockPos p : BlockPos.betweenClosed(new BlockPos(0, 1, 1), new BlockPos(4, 3, 3))) {
+                if (!helper.getBlockState(p).getFluidState().isEmpty()) { helper.fail("the moved pipe left fluid behind: " + helper.getBlockState(p), p.immutable()); return; }
+            }
+            List<String> drops = dropsNear(helper, from, true);
+            if (!drops.isEmpty()) { helper.fail("the moved pipe dropped " + drops, from); return; }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A full Fluid Pipe destroyed while a piston moves it: one empty Fluid Pipe drops and its
+     * water is left where the moving block was. Nothing is lost and nothing is doubled.
+     */
+    @GameTest(template = EMPTY)
+    public static void destroyedMovingFullFluidPipeLeavesItsWater(GameTestHelper helper) {
+        BlockPos from = new BlockPos(2, 2, 3), to = new BlockPos(2, 3, 3);
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        int[] sinceHit = {-1};
+        for (int y = 0; y <= 4; y++) helper.setBlock(2, y, 3, Blocks.AIR);
+        fullFluidPipe(helper, from, FluidType.WATER, false);
+        helper.setBlock(2, 1, 3, Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        helper.runAfterDelay(2, () -> helper.setBlock(2, 0, 3, Blocks.REDSTONE_BLOCK));
+        helper.onEachTick(() -> {
+            BlockPos abs = helper.absolutePos(to);
+            if (sinceHit[0] < 0) {
+                if (!(level.getBlockEntity(abs) instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity)) return;
+                sinceHit[0] = 0;
+                level.destroyBlock(abs, true);
+                return;
+            }
+            if (++sinceHit[0] != 2) return;
+            // looked at two ticks on, before the water starts to run
+            String problem = sourceProblem(helper, to, FluidType.WATER);
+            String dropProblem = emptyPipeDropProblem(dropsNear(helper, to, true));
+            helper.setBlock(to, Blocks.AIR);
+            if (problem != null) { helper.fail("destroyed mid-move: " + problem, to); return; }
+            if (dropProblem != null) { helper.fail("destroyed mid-move, " + dropProblem, to); return; }
+            helper.succeed();
+        });
+    }
+
+    // ==================== Machine Pipe and Storage: broken, they spill what they hold (2026-11-26) ====================
+
+    /**
+     * A Machine Pipe broken by a player drops the item it was passing on beside itself, and its
+     * own item carries only its hopper; a Machine Storage does the same with its nine slots and
+     * its barrel. (Moved by a piston both keep what they hold: the "arriving" Pipe tests and
+     * storageMovesWithItsContents.)
+     */
+    @GameTest(template = EMPTY)
+    public static void brokenPipeAndStorageSpillWhatTheyHoldAndDropWithOnlyTheirSlotItem(GameTestHelper helper) {
+        BlockPos pipePos = new BlockPos(1, 1, 1), storagePos = new BlockPos(1, 1, 7);
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        helper.setBlock(pipePos, ModBlocks.MACHINE_BLOCK.get());
+        ((MachineFrameBlockEntity) helper.getBlockEntity(pipePos)).setItem(0, new ItemStack(Items.HOPPER));
+        ((com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity) helper.getBlockEntity(pipePos)).setTransitItem(new ItemStack(Items.IRON_INGOT, 5));
+        placeStorage(helper, storagePos, 7);
+
+        net.minecraftforge.common.util.FakePlayer player = net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(level);
+        player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIAMOND_PICKAXE));
+        BlockPos[] at = {pipePos, storagePos};
+        String[][] expected = {{"ideomod:machine_pipe x1 ", "minecraft:hopper", "minecraft:iron_ingot x5", "iron_ingot"},
+                {"ideomod:machine_storage x1 ", "minecraft:barrel", "minecraft:cobblestone x7", "cobblestone"}};
+        for (int i = 0; i < 2; i++) {
+            player.gameMode.destroyBlock(helper.absolutePos(at[i]));
+            List<String> drops = dropsNear(helper, at[i], true);
+            String[] want = expected[i];
+            String own = drops.stream().filter(line -> line.startsWith(want[0])).findFirst().orElse(null);
+            if (drops.size() != 2 || own == null || !own.contains(want[1]) || own.contains(want[3]) || !drops.contains(want[2])) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                helper.fail("broken, it dropped " + drops + "; expected its own item carrying only " + want[1] + ", and " + want[2] + " beside it", at[i]);
+                return;
+            }
+        }
+        player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        helper.succeed();
     }
 
     /**
@@ -1226,6 +2892,16 @@ helper.runAfterDelay(60, () -> {
     /** halfPeriod: piston driver on for this many ticks, then off as long; 0 = still. */
     private static void runCircuit(GameTestHelper h, Part[] parts, int frameTo, int halfPeriod,
                                    java.util.function.BiFunction<java.util.List<Integer[]>, int[], String> check) {
+        runCircuit(h, parts, frameTo, halfPeriod, false, check);
+    }
+
+    /**
+     * instant: every move is cut short, the moving blocks snapped to where they are going (vanilla's
+     * finalTick, the path a fast flying-machine engine's moves take: the blocks are placed as a plain
+     * block placement, not a piston landing). Farthest from the piston first.
+     */
+    private static void runCircuit(GameTestHelper h, Part[] parts, int frameTo, int halfPeriod, boolean instant,
+                                   java.util.function.BiFunction<java.util.List<Integer[]>, int[], String> check) {
         boolean moving = halfPeriod > 0;
         for (int x = 1; x <= frameTo; x++) h.setBlock(x, 1, 2, ModBlocks.IRON_FRAME.get());
         for (Part p : parts) {
@@ -1242,6 +2918,14 @@ helper.runAfterDelay(60, () -> {
         int[] tick = {0};
         h.onEachTick(() -> {
             int t = ++tick[0];
+            if (instant) {
+                for (int x = frameTo + 2; x >= 0; x--) {
+                    for (int y = 1; y <= 2; y++) {
+                        if (h.getBlockEntity(new BlockPos(x, y, 2)) instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity m
+                                && !m.isSourcePiston()) m.finalTick();
+                    }
+                }
+            }
             if (moving && t >= moveFrom && t < moveTo) {
                 boolean on = ((t - moveFrom) / halfPeriod) % 2 == 0;
                 h.setBlock(0, 0, 2, on ? Blocks.REDSTONE_BLOCK : Blocks.STONE);
@@ -1255,7 +2939,12 @@ helper.runAfterDelay(60, () -> {
             readings.add(row);
             if (t == end) {
                 String problem = check.apply(readings, new int[]{OBSERVE, moving ? MOVE_TICKS : 0, AFTER});
+                Ideomod.LOGGER.info("[CIRCUIT] ^ {} half={} snapped={}: {}", java.util.Arrays.stream(parts).map(pt -> pt.item().toString()).toList(),
+                        halfPeriod, instant, problem == null ? "ok" : problem);
                 if (stripOffset(h, parts) != 0) problem = "the circuit did not come back to rest at its start" + (problem == null ? "" : "; " + problem);
+                // Take the circuit down: a finished test stays standing, and a clock left running beside
+                // the next batch's tests (laid out over the same ground) fed signals into them.
+                for (int x = 0; x <= frameTo + 3; x++) for (int y = 0; y <= 2; y++) h.setBlock(x, y, 2, Blocks.AIR);
                 if (problem == null) h.succeed(); else h.fail(problem);
             }
         });
@@ -1412,20 +3101,35 @@ helper.runAfterDelay(60, () -> {
         runCircuit(helper, transformerCircuit(), 4, true, IdeomodGameTests::transformerHolds);
     }
 
-    private static Part[] wirelessCircuit() {
-        Item channel = ModBlocks.COBBLED_ODDSTONE.get().asItem();
+    /** Each wireless test has its own channel: the three run side by side, and a shared channel crossed their signals. */
+    private static Part[] wirelessCircuit(Item channel) {
         return new Part[]{part(1, Items.LEVER), engine(2, 10), part(3, channel), part(5, channel), part(6, Items.LEVER)};
     }
 
     /** Toggle (latched) -> Engine every 10 -> Transmitter ... gap ... Transmitter -> Toggle: one flip per pulse. */
     @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits")
     public static void circuitWirelessFlipsAToggle(GameTestHelper helper) {
-        runCircuit(helper, wirelessCircuit(), 6, false, (r, ph) -> clockFlipsToggle(r, ph, 1, 4, 10));
+        runCircuit(helper, wirelessCircuit(ModBlocks.COBBLED_ODDSTONE.get().asItem()), 6, false, (r, ph) -> clockFlipsToggle(r, ph, 1, 4, 10));
     }
 
     @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits")
     public static void circuitWirelessFlipsAToggleWhileMoving(GameTestHelper helper) {
-        runCircuit(helper, wirelessCircuit(), 6, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 4, 10, 0));
+        runCircuit(helper, wirelessCircuit(ModBlocks.ODDSTONE_BRICKS.get().asItem()), 6, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 4, 10, 0));
+    }
+
+    private static Part[] pulserCircuit() {
+        return new Part[]{part(1, Items.LEVER), engine(2, 10), part(3, Items.STONE_BUTTON), part(4, Items.LEVER)};
+    }
+
+    /** Toggle (latched) -> Engine every 10 -> Pulser -> Toggle: one flip per pulse. */
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits")
+    public static void circuitPulserFlipsAToggle(GameTestHelper helper) {
+        runCircuit(helper, pulserCircuit(), 4, false, (r, ph) -> clockFlipsToggle(r, ph, 1, 3, 10));
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits")
+    public static void circuitPulserFlipsAToggleWhileMoving(GameTestHelper helper) {
+        runCircuit(helper, pulserCircuit(), 4, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 3, 10, 0));
     }
 
     /** The same circuits on a slower piston (10 ticks out, 10 back), with time to work between moves. */
@@ -1441,7 +3145,53 @@ helper.runAfterDelay(60, () -> {
 
     @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits")
     public static void circuitWirelessFlipsAToggleMovingSlowly(GameTestHelper helper) {
-        runCircuit(helper, wirelessCircuit(), 6, 10, (r, ph) -> clockFlipsToggle(r, ph, 1, 4, 10));
+        runCircuit(helper, wirelessCircuit(ModBlocks.COBBLED_ODDSTONE_WALL.get().asItem()), 6, 10, (r, ph) -> clockFlipsToggle(r, ph, 1, 4, 10));
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits")
+    public static void circuitPulserFlipsAToggleMovingSlowly(GameTestHelper helper) {
+        runCircuit(helper, pulserCircuit(), 4, 10, (r, ph) -> clockFlipsToggle(r, ph, 1, 3, 10));
+    }
+
+    /**
+     * The circuits on the fast piston with every move snapped short (a 0-tick flying-machine engine).
+     * Landed blocks get ticks of their own between moves here, so the Engine has to keep firing while
+     * carried: at least half its still rate (it pauses a tick to settle after each landing).
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits0")
+    public static void circuitClockFlipsAToggleSnapped(GameTestHelper helper) {
+        runCircuit(helper, clockToggleCircuit(), 3, 3, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 2, 10, 12));
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits0")
+    public static void circuitTimerChainSnapped(GameTestHelper helper) {
+        runCircuit(helper, timerChainCircuit(), 5, 3, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 4, 20, 6));
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits0")
+    public static void circuitTransformerHoldsItsLevelSnapped(GameTestHelper helper) {
+        runCircuit(helper, transformerCircuit(), 4, 3, true, IdeomodGameTests::transformerHolds);
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits0")
+    public static void circuitWirelessFlipsAToggleSnapped(GameTestHelper helper) {
+        runCircuit(helper, wirelessCircuit(ModBlocks.ODDSTONE_BRICK_WALL.get().asItem()), 6, 3, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 4, 10, 12));
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits0")
+    public static void circuitPulserFlipsAToggleSnapped(GameTestHelper helper) {
+        runCircuit(helper, pulserCircuit(), 4, 3, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 3, 10, 12));
+    }
+
+    /** Slower, with time to work between moves: here the Engines have to keep firing while carried. */
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits0")
+    public static void circuitClockFlipsAToggleSnappedSlowly(GameTestHelper helper) {
+        runCircuit(helper, clockToggleCircuit(), 3, 10, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 2, 10, 15));
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "circuits0")
+    public static void circuitPulserFlipsAToggleSnappedSlowly(GameTestHelper helper) {
+        runCircuit(helper, pulserCircuit(), 4, 10, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 3, 10, 15));
     }
 
     /**
@@ -1473,6 +3223,748 @@ helper.runAfterDelay(60, () -> {
 
     @GameTest(template = EMPTY, timeoutTicks = 60, batch = "circuits")
     public static void oneTickPulseGoesThroughARepeater(GameTestHelper helper) { oneTickPulse(helper, Items.REPEATER, "come out of the Repeater"); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 60, batch = "circuits")
+    public static void oneTickPulseFiresAPulser(GameTestHelper helper) { oneTickPulse(helper, Items.STONE_BUTTON, "fire the Pulser"); }
+
+    // ==================== Landing edge cases (final review, 2026-11-19) ====================
+
+    /** A machine block at (x,2,2) made from the Machine Base and an item. */
+    private static void machineAt(GameTestHelper h, int x, Item item) {
+        h.setBlock(x, 2, 2, ModBlocks.MACHINE_BLOCK.get());
+        ((MachineFrameBlockEntity) h.getBlockEntity(new BlockPos(x, 2, 2))).setItem(0, new ItemStack(item));
+    }
+
+    /**
+     * A piston at (0,2,2) facing east, fired at tick {@code at}. {@code cutShort}: the next tick the moved
+     * blocks are snapped to their place (vanilla's finalTick, as when a move is cut short by another
+     * piston in a 0-tick engine), farthest first, and the piston is switched off.
+     */
+    private static void pistonPush(GameTestHelper h, int at, boolean cutShort) {
+        h.setBlock(0, 2, 2, Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+        h.runAfterDelay(at, () -> h.setBlock(0, 1, 2, Blocks.REDSTONE_BLOCK));
+        if (cutShort) h.runAfterDelay(at + 1, () -> {
+            for (int x = 6; x >= 1; x--) {
+                if (h.getBlockEntity(new BlockPos(x, 2, 2)) instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity m
+                        && !m.isSourcePiston()) m.finalTick();
+            }
+            h.setBlock(0, 1, 2, Blocks.STONE);
+        });
+    }
+
+    /**
+     * A machine held on by a redstone block is pushed up to a lamp: the lamp lights. (The machine lands
+     * before its data is back, silent for that moment; then it has to tell its neighbours it is on.)
+     */
+    private static void landedMachineLightsALamp(GameTestHelper h, Item item, java.util.function.Consumer<MachineFrameBlockEntity> setup) {
+        machineAt(h, 2, item);
+        setup.accept((MachineFrameBlockEntity) h.getBlockEntity(new BlockPos(2, 2, 2)));
+        h.runAfterDelay(2, () -> h.setBlock(1, 2, 2, Blocks.REDSTONE_BLOCK));   // after: a Timer starts on the edge
+        h.setBlock(4, 2, 2, Blocks.REDSTONE_LAMP);
+        pistonPush(h, 15, false);
+        h.runAfterDelay(40, () -> {
+            BlockState lamp = h.getBlockState(new BlockPos(4, 2, 2));
+            Integer out = outputOf(h.getBlockState(new BlockPos(3, 2, 2)));
+            if (out == null || out <= 0) h.fail("the machine was not on after the move", new BlockPos(3, 2, 2));
+            else if (!lamp.getValue(RedstoneLampBlock.LIT)) h.fail("the lamp next to the landed machine stayed dark", new BlockPos(4, 2, 2));
+            else h.succeed();
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void landedRepeaterLightsALamp(GameTestHelper helper) { landedMachineLightsALamp(helper, Items.REPEATER, be -> {}); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void landedTransformerLightsALamp(GameTestHelper helper) { landedMachineLightsALamp(helper, Items.COMPARATOR, be -> {}); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void landedTimerLightsALamp(GameTestHelper helper) {
+        landedMachineLightsALamp(helper, Items.CLOCK, be -> be.setTimerDuration(200));
+    }
+
+    /**
+     * A machine and the redstone block feeding it are pushed together, the source farther from the
+     * piston (so the machine lands first and the source after it): no new pulse, no flip.
+     */
+    private static void landingSourceIsNoEdge(GameTestHelper h, Item item, boolean cutShort) {
+        machineAt(h, 1, item);
+        h.runAfterDelay(2, () -> {
+            if (h.getBlockEntity(new BlockPos(1, 2, 2)) instanceof MachineFrameBlockEntity be) be.setTimerDuration(4);
+            h.setBlock(2, 2, 2, Blocks.REDSTONE_BLOCK);
+        });
+        pistonPush(h, 20, cutShort);
+        Integer[] before = {null};
+        Integer[] last = {null};
+        int[] rises = {0}, tick = {0};
+        h.onEachTick(() -> {
+            int t = ++tick[0];
+            Integer out = outputOf(h.getBlockState(new BlockPos(1, 2, 2)));
+            if (out == null) out = outputOf(h.getBlockState(new BlockPos(2, 2, 2)));
+            if (t == 19) before[0] = out;
+            if (t >= 20 && out != null) {
+                if (last[0] != null && last[0] <= 0 && out > 0) rises[0]++;
+                last[0] = out;
+            }
+            if (t == 60) {
+                if (rises[0] > 0) h.fail("the machine fired " + rises[0] + " time(s) when it and its steady source were moved");
+                else if (item == Items.LEVER && !java.util.Objects.equals(before[0], last[0])) h.fail("the Toggle flipped when it and its steady source were moved");
+                else h.succeed();
+            }
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void landingSourceDoesNotFireAPulser(GameTestHelper helper) { landingSourceIsNoEdge(helper, Items.STONE_BUTTON, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void landingSourceDoesNotFireAPulserCutShort(GameTestHelper helper) { landingSourceIsNoEdge(helper, Items.STONE_BUTTON, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void landingSourceDoesNotStartATimer(GameTestHelper helper) { landingSourceIsNoEdge(helper, Items.CLOCK, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void landingSourceDoesNotStartATimerCutShort(GameTestHelper helper) { landingSourceIsNoEdge(helper, Items.CLOCK, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void landingSourceDoesNotFlipAToggle(GameTestHelper helper) { landingSourceIsNoEdge(helper, Items.LEVER, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void landingSourceDoesNotFlipAToggleCutShort(GameTestHelper helper) { landingSourceIsNoEdge(helper, Items.LEVER, true); }
+
+    /** A Track and the redstone block beside it are pushed together, the source nearer the piston (it lands after the Track): no pulse. */
+    private static void trackLandingIsNoPulse(GameTestHelper h, boolean cutShort) {
+        h.setBlock(1, 2, 2, Blocks.REDSTONE_BLOCK);
+        h.setBlock(2, 2, 2, ModBlocks.MACHINE_TRACK.get());
+        pistonPush(h, 15, cutShort);
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            int t = ++tick[0];
+            if (t > 15 && trackPower(h, 3, 2, 2) > 0) { h.fail("the moved Track sent a pulse", new BlockPos(3, 2, 2)); return; }
+            if (t == 45) {
+                if (trackPower(h, 3, 2, 2) < 0) h.fail("the Track did not arrive", new BlockPos(3, 2, 2));
+                else h.succeed();
+            }
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void trackLandingNextToItsSourceIsNoPulse(GameTestHelper helper) { trackLandingIsNoPulse(helper, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void trackLandingNextToItsSourceIsNoPulseCutShort(GameTestHelper helper) { trackLandingIsNoPulse(helper, true); }
+
+    /**
+     * What must not change: a machine moved up to a redstone block that was standing there already sees a
+     * new signal and fires (only a source that moved with it is not new).
+     */
+    private static void arrivingAtAStandingSourceFires(GameTestHelper h, Item item, boolean cutShort) {
+        machineAt(h, 1, item);
+        h.setBlock(3, 2, 2, Blocks.REDSTONE_BLOCK);   // not touching the machine until it moves
+        h.runAfterDelay(2, () -> {
+            if (h.getBlockEntity(new BlockPos(1, 2, 2)) instanceof MachineFrameBlockEntity be) be.setTimerDuration(4);
+        });
+        pistonPush(h, 15, cutShort);
+        boolean[] fired = {false};
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            int t = ++tick[0];
+            Integer out = outputOf(h.getBlockState(new BlockPos(2, 2, 2)));
+            if (t > 15 && out != null && out > 0) fired[0] = true;
+            if (t == 45) {
+                if (fired[0]) h.succeed();
+                else h.fail("moved up to a redstone block that was there already, the machine did not fire", new BlockPos(2, 2, 2));
+            }
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void pulserMovedUpToAStandingSourceFires(GameTestHelper helper) { arrivingAtAStandingSourceFires(helper, Items.STONE_BUTTON, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void pulserSnappedUpToAStandingSourceFires(GameTestHelper helper) { arrivingAtAStandingSourceFires(helper, Items.STONE_BUTTON, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void timerMovedUpToAStandingSourceFires(GameTestHelper helper) { arrivingAtAStandingSourceFires(helper, Items.CLOCK, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void timerSnappedUpToAStandingSourceFires(GameTestHelper helper) { arrivingAtAStandingSourceFires(helper, Items.CLOCK, true); }
+
+    // ==================== Arriving beside a signal that is already on (2026-11-25) ====================
+    // From play: a Machine Repeater moved by a piston to where a signal was already on did not pick it
+    // up, and a Transmitter that did never told its receivers; hit and miss by block. Here every machine
+    // block that reads redstone is moved one block to land beside a redstone block that was standing
+    // there before the move and stays, in three ways:
+    //   PUSHED   a piston at (0,2,2) pushes it east from (1,2,2) to (2,2,2); the piston's arm comes to
+    //            rest behind it a moment later, which gives it one more neighbour update after landing.
+    //   SNAPPED  the same push cut short the tick after: the arm first, then the block, so the block is
+    //            the last thing set down and nothing beside it changes afterwards.
+    //   PULLED   a sticky piston pulls it back west from (2,2,2) to (1,2,2); again it is the last thing
+    //            to land. (This is the case that failed most in play: nothing nudges the block after.)
+    // The source is beside it (south of where it lands), or for a push "ahead" (east). What each test
+    // looks at sits around where it lands: a lamp below, a chest, stone or the Machine Piston's arm north.
+
+    private enum Arrive { PUSHED, SNAPPED, PULLED }
+
+    private record Arrival(GameTestHelper h, Arrive how, boolean ahead) {
+        BlockPos at() { return how == Arrive.PULLED ? new BlockPos(1, 2, 2) : new BlockPos(2, 2, 2); }
+        BlockPos from() { return how == Arrive.PULLED ? new BlockPos(2, 2, 2) : new BlockPos(1, 2, 2); }
+        BlockPos source() { return ahead && how != Arrive.PULLED ? at().east() : at().south(); }
+        BlockState state() { return h.getBlockState(at()); }
+        boolean on() { Integer out = outputOf(state()); return out != null && out > 0; }
+    }
+
+    private static final int ARRIVE_SCENERY = 10, ARRIVE_MOVE = 15, ARRIVE_SEEN = 32, ARRIVE_STEP = 14;
+
+    /**
+     * Builds it and makes the move. item null: a plain Machine Base. setup runs at tick 2 on the block
+     * entity; scenery is built at tick 10, with the source (for a pull the block has been pushed out to
+     * where it starts by then, so nothing built beside where it will land touches it early).
+     */
+    private static void arrive(Arrival a, Item item, java.util.function.Consumer<BlockEntity> setup, Runnable scenery) {
+        GameTestHelper h = a.h();
+        boolean pull = a.how() == Arrive.PULLED;
+        // A glass roof. Loose gravel sometimes falls into the test area from above (seen landing on these
+        // tests at about one run in three; nothing in this file places it). Gravel on top of a lit machine
+        // block is a solid block the machine powers, and that block powers the sticky piston beside it
+        // (a piston also looks at the blocks around the space above it), which then pushed the block
+        // away mid-test. Glass carries no power, and the gravel stays on top of it.
+        for (int x = 0; x <= 3; x++) for (int z = 1; z <= 3; z++) h.setBlock(x, 4, z, Blocks.GLASS);
+        h.setBlock(1, 2, 2, ModBlocks.MACHINE_BLOCK.get());
+        if (item != null) ((MachineFrameBlockEntity) h.getBlockEntity(new BlockPos(1, 2, 2))).setItem(0, new ItemStack(item));
+        h.setBlock(0, 2, 2, (pull ? Blocks.STICKY_PISTON : Blocks.PISTON).defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+        h.runAfterDelay(2, () -> setup.accept(h.getBlockEntity(new BlockPos(1, 2, 2))));
+        if (pull) h.runAfterDelay(3, () -> h.setBlock(0, 1, 2, Blocks.REDSTONE_BLOCK));
+        h.runAfterDelay(ARRIVE_SCENERY, () -> {
+            scenery.run();
+            h.setBlock(a.source(), Blocks.REDSTONE_BLOCK);
+        });
+        h.runAfterDelay(ARRIVE_MOVE, () -> h.setBlock(0, 1, 2, pull ? Blocks.STONE : Blocks.REDSTONE_BLOCK));
+        if (a.how() == Arrive.SNAPPED) h.runAfterDelay(ARRIVE_MOVE + 1, () -> {
+            for (int x = 1; x <= 2; x++) {   // the arm (x=1) first, the block last
+                if (h.getBlockEntity(new BlockPos(x, 2, 2)) instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity m) m.finalTick();
+            }
+        });
+        // For a failure message: if the block does not stay where it landed, when it left and what the piston saw.
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            int t = ++tick[0];
+            if (t < ARRIVE_MOVE + 8 || ARRIVAL_NOTES.containsKey(h)
+                    || a.state().getBlock() instanceof com.ideomancer.ideomod.block.machine.AbstractMachineBlock) return;
+            BlockPos piston = h.absolutePos(new BlockPos(0, 2, 2));
+            StringBuilder note = new StringBuilder("it left its place at tick " + t + "; above where it was: " + h.getBlockState(a.at().above()).getBlock()
+                    + "; the piston is " + h.getLevel().getBlockState(piston) + ", signals into it:");
+            for (BlockPos from : new BlockPos[]{piston, piston.above()}) {
+                for (Direction d : Direction.values()) {
+                    int signal = h.getLevel().getSignal(from.relative(d), d);
+                    if (signal > 0) note.append(' ').append(from == piston ? "" : "above-").append(d).append('=').append(signal)
+                            .append(" from ").append(h.getLevel().getBlockState(from.relative(d)).getBlock());
+                }
+            }
+            ARRIVAL_NOTES.put(h, note.toString());
+        });
+    }
+
+    private static final java.util.Map<GameTestHelper, String> ARRIVAL_NOTES = new java.util.WeakHashMap<>();
+
+    /** Takes the test's blocks down (an Engine or a Transmitter left running would reach the next tests), then reports. */
+    private static void finishArrival(Arrival a, String problem) {
+        String note = ARRIVAL_NOTES.put(a.h(), "finished");
+        if (problem != null) problem += " (the block where it should be: " + a.state() + (note == null ? "" : "; " + note) + ")";
+        for (int x = 0; x <= 6; x++) for (int y = 1; y <= 4; y++) for (int z = 0; z <= 6; z++) a.h().setBlock(x, y, z, Blocks.AIR);
+        if (problem == null) a.h().succeed(); else a.h().fail(problem, a.at());
+    }
+
+    /** The three steps most of these tests share: seen after landing, the source taken away, the source put back. */
+    private static void arrivalSteps(Arrival a, java.util.function.Supplier<String> afterLanding,
+                                     java.util.function.Supplier<String> sourceGone, java.util.function.Supplier<String> sourceBack) {
+        GameTestHelper h = a.h();
+        String[] problem = {null};
+        h.runAfterDelay(ARRIVE_SEEN, () -> {
+            if (!(a.state().getBlock() instanceof com.ideomancer.ideomod.block.machine.AbstractMachineBlock)) problem[0] = "the block did not arrive";
+            else problem[0] = afterLanding.get();
+            h.setBlock(a.source(), Blocks.AIR);
+        });
+        h.runAfterDelay(ARRIVE_SEEN + ARRIVE_STEP, () -> {
+            if (problem[0] == null) problem[0] = sourceGone.get();
+            h.setBlock(a.source(), Blocks.REDSTONE_BLOCK);
+        });
+        h.runAfterDelay(ARRIVE_SEEN + 2 * ARRIVE_STEP, () -> {
+            if (problem[0] == null) problem[0] = sourceBack.get();
+            finishArrival(a, problem[0]);
+        });
+    }
+
+    /**
+     * Repeater, Transformer, Conductor: they follow their input, so a few ticks after landing they show
+     * the signal that was there (and light the lamp below them), go off when it is taken away and come
+     * back on with it. onBefore: the block was on when it was moved, fed by a redstone block north of
+     * where it started that stays behind (so the side its input was on is empty where it lands).
+     */
+    private static void arrivingFollowsTheSignal(GameTestHelper h, Item item, Arrive how, boolean ahead, boolean onBefore) {
+        Arrival a = new Arrival(h, how, ahead);
+        BlockPos lamp = a.at().below();
+        arrive(a, item, be -> {}, () -> {
+            h.setBlock(lamp, Blocks.REDSTONE_LAMP);
+            if (onBefore) h.setBlock(a.from().north(), Blocks.REDSTONE_BLOCK);
+        });
+        boolean[] wasOn = {false};
+        h.runAfterDelay(ARRIVE_MOVE - 1, () -> { Integer out = outputOf(h.getBlockState(a.from())); wasOn[0] = out != null && out > 0; });
+        arrivalSteps(a,
+                () -> wasOn[0] != onBefore ? "before the move it was " + (wasOn[0] ? "on" : "off")
+                        : !a.on() ? "it did not show the signal that was standing where it landed"
+                        : !lit(h, lamp) ? "it is on after landing, but the lamp below it is dark" : null,
+                () -> a.on() || lit(h, lamp) ? "it stayed on after the signal was taken away" : null,
+                () -> !a.on() || !lit(h, lamp) ? "it did not come back on when the signal came back" : null);
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void repeaterPushedUpToAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REPEATER, Arrive.PUSHED, true, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void repeaterSnappedUpToAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REPEATER, Arrive.SNAPPED, true, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void repeaterPushedBesideAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REPEATER, Arrive.PUSHED, false, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void repeaterSnappedBesideAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REPEATER, Arrive.SNAPPED, false, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void repeaterPulledBesideAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REPEATER, Arrive.PULLED, false, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void litRepeaterPushedUpToAStandingSourceStaysOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REPEATER, Arrive.PUSHED, true, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void litRepeaterSnappedUpToAStandingSourceStaysOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REPEATER, Arrive.SNAPPED, true, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void litRepeaterPulledBesideAStandingSourceStaysOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REPEATER, Arrive.PULLED, false, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void transformerPushedUpToAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.COMPARATOR, Arrive.PUSHED, true, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void transformerSnappedUpToAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.COMPARATOR, Arrive.SNAPPED, true, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void transformerPulledBesideAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.COMPARATOR, Arrive.PULLED, false, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void litTransformerPushedUpToAStandingSourceStaysOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.COMPARATOR, Arrive.PUSHED, true, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void litTransformerSnappedUpToAStandingSourceStaysOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.COMPARATOR, Arrive.SNAPPED, true, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void litTransformerPulledBesideAStandingSourceStaysOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.COMPARATOR, Arrive.PULLED, false, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void conductorPushedUpToAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REDSTONE, Arrive.PUSHED, true, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void conductorSnappedUpToAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REDSTONE, Arrive.SNAPPED, true, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void conductorPulledBesideAStandingSourceTurnsOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REDSTONE, Arrive.PULLED, false, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void litConductorPushedUpToAStandingSourceStaysOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REDSTONE, Arrive.PUSHED, true, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void litConductorSnappedUpToAStandingSourceStaysOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REDSTONE, Arrive.SNAPPED, true, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void litConductorPulledBesideAStandingSourceStaysOn(GameTestHelper helper) { arrivingFollowsTheSignal(helper, Items.REDSTONE, Arrive.PULLED, false, true); }
+
+    /**
+     * Toggle, Pulser, Timer: they act on a signal turning on. Arriving beside a signal that was standing
+     * there is that, once: one rise of the output and no more. A Toggle stays on; a Pulser and a Timer
+     * (set to 4 ticks) are off again by the end.
+     */
+    private static void arrivingActsOnce(GameTestHelper h, Item item, Arrive how, boolean ahead) {
+        Arrival a = new Arrival(h, how, ahead);
+        arrive(a, item, be -> { if (be instanceof MachineFrameBlockEntity m) m.setTimerDuration(4); }, () -> {});
+        int[] rises = {0}, tick = {0}, last = {0};
+        h.onEachTick(() -> {
+            int t = ++tick[0];
+            Integer out = t > ARRIVE_MOVE ? outputOf(a.state()) : null;   // null until it has landed
+            if (out != null) {
+                if (last[0] <= 0 && out > 0) rises[0]++;
+                last[0] = out;
+            }
+            if (t == ARRIVE_SEEN + ARRIVE_STEP) {
+                String problem = null;
+                if (outputOf(a.state()) == null) problem = "the block did not arrive";
+                else if (rises[0] != 1) problem = "arriving beside a standing signal, it acted " + rises[0] + " times, expected once";
+                else if (item == Items.LEVER && last[0] <= 0) problem = "the Toggle flipped on and off again";
+                else if (item != Items.LEVER && last[0] > 0) problem = "its pulse never ended";
+                finishArrival(a, problem);
+            }
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void togglePushedUpToAStandingSourceFlipsOnce(GameTestHelper helper) { arrivingActsOnce(helper, Items.LEVER, Arrive.PUSHED, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void toggleSnappedUpToAStandingSourceFlipsOnce(GameTestHelper helper) { arrivingActsOnce(helper, Items.LEVER, Arrive.SNAPPED, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void togglePulledBesideAStandingSourceFlipsOnce(GameTestHelper helper) { arrivingActsOnce(helper, Items.LEVER, Arrive.PULLED, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void pulserPushedBesideAStandingSourceFiresOnce(GameTestHelper helper) { arrivingActsOnce(helper, Items.STONE_BUTTON, Arrive.PUSHED, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void pulserSnappedBesideAStandingSourceFiresOnce(GameTestHelper helper) { arrivingActsOnce(helper, Items.STONE_BUTTON, Arrive.SNAPPED, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void pulserPulledBesideAStandingSourceFiresOnce(GameTestHelper helper) { arrivingActsOnce(helper, Items.STONE_BUTTON, Arrive.PULLED, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void timerPushedBesideAStandingSourceFiresOnce(GameTestHelper helper) { arrivingActsOnce(helper, Items.CLOCK, Arrive.PUSHED, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void timerSnappedBesideAStandingSourceFiresOnce(GameTestHelper helper) { arrivingActsOnce(helper, Items.CLOCK, Arrive.SNAPPED, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void timerPulledBesideAStandingSourceFiresOnce(GameTestHelper helper) { arrivingActsOnce(helper, Items.CLOCK, Arrive.PULLED, false); }
+
+    /**
+     * A Transmitter moved up to a standing signal becomes a source AND its receiver (same channel, a few
+     * blocks away, with a lamp on it) comes on at the source's strength less 1; the receiver goes off
+     * when the signal is taken away and comes back with it. Each test has its own channel.
+     */
+    private static void arrivingTransmitterReachesItsReceiver(GameTestHelper h, Item channel, Arrive how) {
+        Arrival a = new Arrival(h, how, false);
+        BlockPos receiver = new BlockPos(5, 2, 5), lamp = new BlockPos(5, 3, 5);
+        h.setBlock(receiver, ModBlocks.MACHINE_BLOCK.get());
+        ((MachineFrameBlockEntity) h.getBlockEntity(receiver)).setItem(0, new ItemStack(channel));
+        h.setBlock(lamp, Blocks.REDSTONE_LAMP);
+        arrive(a, channel, be -> {}, () -> {});
+        java.util.function.Supplier<String> on = () -> {
+            BlockState s = a.state(), r = h.getBlockState(receiver);
+            var powered = com.ideomancer.ideomod.block.machine.MachineTransmitterBlock.POWERED;
+            var isSource = com.ideomancer.ideomod.block.machine.MachineTransmitterBlock.SOURCE;
+            if (!s.getValue(powered) || !s.getValue(isSource)) return "the Transmitter beside the signal is not a source: " + s;
+            if (!r.getValue(powered) || r.getValue(isSource)) return "the Transmitter is a source, but its receiver is off";
+            int strength = ((MachineFrameBlockEntity) h.getBlockEntity(receiver)).getTransmitterSignalStrength();
+            if (strength != 14) return "the receiver's strength is " + strength + ", expected 14";
+            return lit(h, lamp) ? null : "the lamp on the receiver is dark";
+        };
+        arrivalSteps(a, on,
+                () -> a.on() ? "the source stayed on after the signal was taken away"
+                        : outputOf(h.getBlockState(receiver)) > 0 || lit(h, lamp) ? "the receiver stayed on after the signal was taken away" : null,
+                () -> { String p = on.get(); return p == null ? null : "when the signal came back: " + p; });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void transmitterPushedBesideAStandingSourceReachesItsReceiver(GameTestHelper helper) {
+        arrivingTransmitterReachesItsReceiver(helper, ModBlocks.ODDSTONE_SLAB.get().asItem(), Arrive.PUSHED);
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void transmitterSnappedBesideAStandingSourceReachesItsReceiver(GameTestHelper helper) {
+        arrivingTransmitterReachesItsReceiver(helper, ModBlocks.ODDSTONE_BRICK_SLAB.get().asItem(), Arrive.SNAPPED);
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void transmitterPulledBesideAStandingSourceReachesItsReceiver(GameTestHelper helper) {
+        arrivingTransmitterReachesItsReceiver(helper, ModBlocks.COBBLED_ODDSTONE_SLAB.get().asItem(), Arrive.PULLED);
+    }
+
+    /**
+     * A Transmitter that is already a source (fed by a redstone block left behind) is moved beside
+     * another standing signal, into reach of a receiver that could not hear it before: there is none in
+     * these small tests, so the receiver is built, unannounced, as the move starts. It
+     * must come on: a source tells its channel where it is when it lands.
+     */
+    private static void arrivingSourceTransmitterAnnouncesItself(GameTestHelper h, Item channel, Arrive how) {
+        Arrival a = new Arrival(h, how, false);
+        BlockPos receiver = new BlockPos(5, 2, 5);
+        arrive(a, channel, be -> {}, () -> h.setBlock(a.from().north(), Blocks.REDSTONE_BLOCK));
+        h.runAfterDelay(ARRIVE_MOVE, () -> {
+            h.setBlock(receiver, ModBlocks.MACHINE_TRANSMITTER.get());
+            ((MachineFrameBlockEntity) h.getBlockEntity(receiver)).setItemDirect(new ItemStack(channel));
+        });
+        h.runAfterDelay(ARRIVE_SEEN, () -> {
+            BlockState s = a.state(), r = h.getBlockState(receiver);
+            var powered = com.ideomancer.ideomod.block.machine.MachineTransmitterBlock.POWERED;
+            var isSource = com.ideomancer.ideomod.block.machine.MachineTransmitterBlock.SOURCE;
+            String problem = !s.is(ModBlocks.MACHINE_TRANSMITTER.get()) ? "the Transmitter did not arrive"
+                    : !s.getValue(powered) || !s.getValue(isSource) ? "the Transmitter is no longer a source: " + s
+                    : !r.getValue(powered) || r.getValue(isSource) ? "the source landed, but a receiver in reach of where it landed is off" : null;
+            finishArrival(a, problem);
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void sourceTransmitterPushedBesideAStandingSourceAnnouncesItself(GameTestHelper helper) {
+        arrivingSourceTransmitterAnnouncesItself(helper, ModBlocks.ODDSTONE_STAIRS.get().asItem(), Arrive.PUSHED);
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void sourceTransmitterSnappedBesideAStandingSourceAnnouncesItself(GameTestHelper helper) {
+        arrivingSourceTransmitterAnnouncesItself(helper, ModBlocks.ODDSTONE_BRICK_STAIRS.get().asItem(), Arrive.SNAPPED);
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void sourceTransmitterPulledBesideAStandingSourceAnnouncesItself(GameTestHelper helper) {
+        arrivingSourceTransmitterAnnouncesItself(helper, ModBlocks.COBBLED_ODDSTONE_STAIRS.get().asItem(), Arrive.PULLED);
+    }
+
+    /** An Engine with fuel moved up to a standing signal runs (a pulse every 5 ticks), stops when the signal goes, runs again when it is back. */
+    private static void arrivingEngineRuns(GameTestHelper h, Arrive how) {
+        Arrival a = new Arrival(h, how, false);
+        arrive(a, Items.FURNACE, be -> {
+            var e = (com.ideomancer.ideomod.block.machine.MachineEngineBlockEntity) be;
+            e.setItem(com.ideomancer.ideomod.block.machine.MachineEngineBlockEntity.FUEL_SLOT, new ItemStack(Items.COAL, 8));
+            e.setPulseInterval(5);
+        }, () -> {});
+        int[] pulses = {0}, last = {0}, mark = {0};
+        h.onEachTick(() -> {
+            Integer out = outputOf(a.state());
+            if (out != null) {
+                if (last[0] <= 0 && out > 0) pulses[0]++;
+                last[0] = out;
+            }
+        });
+        h.runAfterDelay(ARRIVE_SEEN + 5, () -> mark[0] = pulses[0]);   // the signal has been gone 5 ticks
+        arrivalSteps(a,
+                () -> pulses[0] < 2 ? "the Engine gave " + pulses[0] + " pulse(s) beside the standing signal, expected at least 2" : null,
+                () -> { int since = pulses[0] - mark[0]; mark[0] = pulses[0]; return since > 0 ? "the Engine kept pulsing after the signal was taken away" : null; },
+                () -> pulses[0] - mark[0] < 2 ? "the Engine did not run again when the signal came back" : null);
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void enginePushedBesideAStandingSourceRuns(GameTestHelper helper) { arrivingEngineRuns(helper, Arrive.PUSHED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void engineSnappedBesideAStandingSourceRuns(GameTestHelper helper) { arrivingEngineRuns(helper, Arrive.SNAPPED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void enginePulledBesideAStandingSourceRuns(GameTestHelper helper) { arrivingEngineRuns(helper, Arrive.PULLED); }
+
+    /**
+     * A plain Machine Base moved up to a standing signal shows powered and switches frames off: the frame
+     * above where it lands is kept on by a second, unpowered Machine Base above it until the powered
+     * one arrives underneath.
+     */
+    private static void arrivingMachineBaseIsPowered(GameTestHelper h, Arrive how) {
+        Arrival a = new Arrival(h, how, false);
+        BlockPos frame = a.at().above();
+        arrive(a, null, be -> {}, () -> {
+            h.setBlock(frame, ModBlocks.IRON_FRAME.get());
+            h.setBlock(frame.above(), ModBlocks.MACHINE_BLOCK.get());
+        });
+        boolean[] frameWasOn = {false};
+        h.runAfterDelay(ARRIVE_MOVE, () -> frameWasOn[0] = h.getBlockState(frame).getValue(FrameBlock.ACTIVE));
+        arrivalSteps(a,
+                () -> !frameWasOn[0] ? "the frame was not on before the move"
+                        : !a.state().getValue(MachineFrameBlock.POWERED) ? "the Machine Base beside the standing signal does not show powered"
+                        : h.getBlockState(frame).getValue(FrameBlock.ACTIVE) ? "the powered Machine Base did not switch the frame above it off" : null,
+                () -> a.state().getValue(MachineFrameBlock.POWERED) ? "the Machine Base stayed powered after the signal was taken away"
+                        : !h.getBlockState(frame).getValue(FrameBlock.ACTIVE) ? "the frame stayed off after the signal was taken away" : null,
+                () -> !a.state().getValue(MachineFrameBlock.POWERED) || h.getBlockState(frame).getValue(FrameBlock.ACTIVE)
+                        ? "the Machine Base did not switch the frame off again when the signal came back" : null);
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void machineBasePushedBesideAStandingSourceIsPowered(GameTestHelper helper) { arrivingMachineBaseIsPowered(helper, Arrive.PUSHED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void machineBaseSnappedBesideAStandingSourceIsPowered(GameTestHelper helper) { arrivingMachineBaseIsPowered(helper, Arrive.SNAPPED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void machineBasePulledBesideAStandingSourceIsPowered(GameTestHelper helper) { arrivingMachineBaseIsPowered(helper, Arrive.PULLED); }
+
+    /** A Machine Piston (or Sticky Piston) landing with a signal on its south face has its arm out to the north; in again when the signal goes. */
+    private static void arrivingMachinePistonExtends(GameTestHelper h, Item item, Arrive how) {
+        Arrival a = new Arrival(h, how, false);
+        BlockPos head = a.at().north();
+        arrive(a, item, be -> {}, () -> {});
+        java.util.function.BooleanSupplier out = () -> h.getBlockState(head).is(ModBlocks.MACHINE_PISTON_HEAD.get());
+        arrivalSteps(a,
+                () -> out.getAsBoolean() ? null : "its arm is not out, with a standing signal on the opposite face",
+                () -> out.getAsBoolean() ? "its arm stayed out after the signal was taken away" : null,
+                () -> out.getAsBoolean() ? null : "its arm did not come out again when the signal came back");
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void machinePistonPushedBesideAStandingSourceExtends(GameTestHelper helper) { arrivingMachinePistonExtends(helper, Items.PISTON, Arrive.PUSHED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void machinePistonSnappedBesideAStandingSourceExtends(GameTestHelper helper) { arrivingMachinePistonExtends(helper, Items.PISTON, Arrive.SNAPPED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void machinePistonPulledBesideAStandingSourceExtends(GameTestHelper helper) { arrivingMachinePistonExtends(helper, Items.PISTON, Arrive.PULLED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void machineStickyPistonPushedBesideAStandingSourceExtends(GameTestHelper helper) { arrivingMachinePistonExtends(helper, Items.STICKY_PISTON, Arrive.PUSHED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void machineStickyPistonSnappedBesideAStandingSourceExtends(GameTestHelper helper) { arrivingMachinePistonExtends(helper, Items.STICKY_PISTON, Arrive.SNAPPED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void machineStickyPistonPulledBesideAStandingSourceExtends(GameTestHelper helper) { arrivingMachinePistonExtends(helper, Items.STICKY_PISTON, Arrive.PULLED); }
+
+    /** A Machine Drill landing with a signal on its south face cuts the stone on its north face. */
+    private static void arrivingDrillCuts(GameTestHelper h, Arrive how) {
+        Arrival a = new Arrival(h, how, false);
+        BlockPos stone = a.at().north();
+        arrive(a, Items.IRON_PICKAXE, be -> {}, () -> h.setBlock(stone, Blocks.STONE));
+        h.runAfterDelay(ARRIVE_SEEN + ARRIVE_STEP, () -> {
+            String problem = !a.state().is(ModBlocks.MACHINE_DRILL.get()) ? "the Drill did not arrive"
+                    : !h.getBlockState(stone).isAir() ? "the Drill did not cut, with a standing signal on the opposite face" : null;
+            finishArrival(a, problem);
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void drillPushedBesideAStandingSourceCuts(GameTestHelper helper) { arrivingDrillCuts(helper, Arrive.PUSHED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void drillSnappedBesideAStandingSourceCuts(GameTestHelper helper) { arrivingDrillCuts(helper, Arrive.SNAPPED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void drillPulledBesideAStandingSourceCuts(GameTestHelper helper) { arrivingDrillCuts(helper, Arrive.PULLED); }
+
+    /** A Machine Pipe holding an item lands beside a standing signal and a chest: locked, it keeps the item until the signal goes. */
+    private static void arrivingPipeIsLocked(GameTestHelper h, Arrive how) {
+        Arrival a = new Arrival(h, how, false);
+        BlockPos chestPos = a.at().north();
+        arrive(a, Items.HOPPER, be -> ((com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity) be)
+                .setItem(com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity.TRANSIT_SLOT, new ItemStack(Items.COBBLESTONE)),
+                () -> placeChest(h, chestPos));
+        h.runAfterDelay(ARRIVE_SEEN, () -> {
+            var chest = (net.minecraft.world.Container) h.getBlockEntity(chestPos);
+            if (!a.state().is(ModBlocks.MACHINE_PIPE.get())) { finishArrival(a, "the Pipe did not arrive"); return; }
+            if (cobbleIn(chest) != 0) { finishArrival(a, "the Pipe beside a standing signal was not locked: it passed its item on"); return; }
+            h.setBlock(a.source(), Blocks.AIR);
+            h.runAfterDelay(ARRIVE_STEP, () ->
+                    finishArrival(a, cobbleIn(chest) == 1 ? null : "the Pipe did not pass its item on once the signal was taken away"));
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void pipePushedBesideAStandingSourceIsLocked(GameTestHelper helper) { arrivingPipeIsLocked(helper, Arrive.PUSHED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void pipeSnappedBesideAStandingSourceIsLocked(GameTestHelper helper) { arrivingPipeIsLocked(helper, Arrive.SNAPPED); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void pipePulledBesideAStandingSourceIsLocked(GameTestHelper helper) { arrivingPipeIsLocked(helper, Arrive.PULLED); }
+
+    /**
+     * Grabber, Storage, Track: they act each time a signal turns on, like a Toggle. Arriving beside a
+     * signal that was standing there is that, once (the Grabber switches on, the Storage pushes one item
+     * into the chest north of it, the Track sends one pulse); nothing more when the signal is taken
+     * away; and once more when it comes back.
+     */
+    private static void arrivingCountsAsOnePulse(GameTestHelper h, Item item, Arrive how, String what) {
+        Arrival a = new Arrival(h, how, false);
+        BlockPos chestPos = a.at().north();
+        arrive(a, item, be -> { if (item == Items.BARREL) ((net.minecraft.world.Container) be).setItem(1, new ItemStack(Items.COBBLESTONE, 5)); },
+                () -> { if (item == Items.BARREL) placeChest(h, chestPos); });
+        int[] trackPulses = {0}, last = {0}, tick = {0};
+        h.onEachTick(() -> {
+            int power = ++tick[0] > ARRIVE_MOVE ? trackPower(h, a.at().getX(), 2, 2) : -1;
+            if (power >= 0) {
+                if (last[0] == 0 && power > 0) trackPulses[0]++;
+                last[0] = power;
+            }
+        });
+        java.util.function.IntSupplier acted = () -> item == Items.BARREL ? cobbleIn((net.minecraft.world.Container) h.getBlockEntity(chestPos))
+                : item == Items.POWERED_RAIL ? trackPulses[0]
+                : a.state().getValue(com.ideomancer.ideomod.block.machine.MachineGrabberBlock.POWERED) ? 1 : 0;
+        arrivalSteps(a,
+                () -> acted.getAsInt() == 1 ? null : "landing beside a standing signal, the " + what + " acted " + acted.getAsInt() + " time(s), expected once",
+                () -> acted.getAsInt() == 1 ? null : "the " + what + " acted when the signal was taken away",
+                () -> acted.getAsInt() == (item == Items.SLIME_BLOCK ? 0 : 2) ? null : "the " + what + " did not act again when the signal came back");
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void grabberPushedBesideAStandingSourceFlipsOnce(GameTestHelper helper) { arrivingCountsAsOnePulse(helper, Items.SLIME_BLOCK, Arrive.PUSHED, "Grabber"); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void grabberSnappedBesideAStandingSourceFlipsOnce(GameTestHelper helper) { arrivingCountsAsOnePulse(helper, Items.SLIME_BLOCK, Arrive.SNAPPED, "Grabber"); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void grabberPulledBesideAStandingSourceFlipsOnce(GameTestHelper helper) { arrivingCountsAsOnePulse(helper, Items.SLIME_BLOCK, Arrive.PULLED, "Grabber"); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void storagePushedBesideAStandingSourcePushesOneItem(GameTestHelper helper) { arrivingCountsAsOnePulse(helper, Items.BARREL, Arrive.PUSHED, "Storage"); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void storageSnappedBesideAStandingSourcePushesOneItem(GameTestHelper helper) { arrivingCountsAsOnePulse(helper, Items.BARREL, Arrive.SNAPPED, "Storage"); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void storagePulledBesideAStandingSourcePushesOneItem(GameTestHelper helper) { arrivingCountsAsOnePulse(helper, Items.BARREL, Arrive.PULLED, "Storage"); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void trackPushedBesideAStandingSourcePulsesOnce(GameTestHelper helper) { arrivingCountsAsOnePulse(helper, Items.POWERED_RAIL, Arrive.PUSHED, "Track"); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void trackSnappedBesideAStandingSourcePulsesOnce(GameTestHelper helper) { arrivingCountsAsOnePulse(helper, Items.POWERED_RAIL, Arrive.SNAPPED, "Track"); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 100, batch = "arriving")
+    public static void trackPulledBesideAStandingSourcePulsesOnce(GameTestHelper helper) { arrivingCountsAsOnePulse(helper, Items.POWERED_RAIL, Arrive.PULLED, "Track"); }
+
+    /** What must not change: a redstone block pushed up to a Track that is standing still starts a pulse. */
+    private static void sourcePushedUpToATrackPulses(GameTestHelper h, boolean cutShort) {
+        h.setBlock(1, 2, 2, Blocks.REDSTONE_BLOCK);
+        h.setBlock(3, 2, 2, ModBlocks.MACHINE_TRACK.get());
+        pistonPush(h, 15, cutShort);
+        boolean[] pulsed = {false};
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            int t = ++tick[0];
+            if (t > 15 && trackPower(h, 3, 2, 2) > 0) pulsed[0] = true;
+            if (t == 45) {
+                if (pulsed[0]) h.succeed();
+                else h.fail("a redstone block pushed up to a Track did not start a pulse", new BlockPos(3, 2, 2));
+            }
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void sourcePushedUpToATrackPulses(GameTestHelper helper) { sourcePushedUpToATrackPulses(helper, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 80, batch = "landing")
+    public static void sourceSnappedUpToATrackPulses(GameTestHelper helper) { sourcePushedUpToATrackPulses(helper, true); }
+
+    /** Two pulses started at different places and times on one ring of Tracks both die out. */
+    private static void twoPulsesDieInALoop(GameTestHelper h, int gap) {
+        for (int x = 1; x <= 5; x++)
+            for (int z = 1; z <= 5; z++)
+                if (x == 1 || x == 5 || z == 1 || z == 5) h.setBlock(x, 1, z, ModBlocks.MACHINE_TRACK.get());
+        h.runAfterDelay(2, () -> h.setBlock(0, 1, 1, Blocks.REDSTONE_BLOCK));
+        h.runAfterDelay(2 + gap, () -> h.setBlock(6, 1, 3, Blocks.REDSTONE_BLOCK));
+        int[] ticks = {0};
+        h.onEachTick(() -> {
+            if (++ticks[0] < 50) return;
+            for (int x = 1; x <= 5; x++)
+                for (int z = 1; z <= 5; z++)
+                    if ((x == 1 || x == 5 || z == 1 || z == 5) && trackPower(h, x, 1, z) != 0) {
+                        h.fail("a pulse was still going round the ring at Track " + x + "," + z, new BlockPos(x, 1, z));
+                        return;
+                    }
+            if (ticks[0] >= 70) h.succeed();
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 120, batch = "tracks")
+    public static void twoPulsesDieInALoopGap1(GameTestHelper helper) { twoPulsesDieInALoop(helper, 1); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 120, batch = "tracks")
+    public static void twoPulsesDieInALoopGap2(GameTestHelper helper) { twoPulsesDieInALoop(helper, 2); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 120, batch = "tracks")
+    public static void twoPulsesDieInALoopGap3(GameTestHelper helper) { twoPulsesDieInALoop(helper, 3); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 120, batch = "tracks")
+    public static void twoPulsesDieInALoopGap5(GameTestHelper helper) { twoPulsesDieInALoop(helper, 5); }
 
     // ==================== Recipes ====================
 
@@ -1508,6 +4000,10 @@ helper.runAfterDelay(60, () -> {
                 ball, ball, ball,
                 ball, odd, ball,
                 ball, ball, ball);
+        if (problem == null) problem = checkShaped(helper, "placer", ModItems.PLACER.get(), 1,
+                cob, cob, cob,
+                red, Items.DROPPER, hollow,
+                cob, cob, cob);
         Item cuNug = ModItems.COPPER_NUGGET.get();
         if (problem == null) problem = checkShaped(helper, "copper_frame", ModItems.COPPER_FRAME.get(), 4,
                 cu, cuNug, cu,
@@ -1802,7 +4298,7 @@ helper.runAfterDelay(60, () -> {
     }
 
     // ========================================================================
-    // PORTALS: frames are Cobbled Oddstone (the Ideomancer, 2026-11-02)
+    // PORTALS: frames are Cobbled Oddstone
     // ========================================================================
 
     /** An upright 5x5 ring (3x3 opening) in the x-y plane at z = 3: frame block on the edges, corner at the corners. */
@@ -1845,6 +4341,28 @@ helper.runAfterDelay(60, () -> {
                 helper.succeed();
             }
         });
+    }
+
+    /**
+     * Two portals registered at an address whose blocks are gone (removed without being broken: a world
+     * edit, a deleted region) don't hold the address: a new ring with that address still lights, and the
+     * two registrations are dropped.
+     */
+    @GameTest(template = EMPTY, batch = "portals")
+    public static void portalsThatAreGoneDoNotHoldTheirAddress(GameTestHelper helper) {
+        String address = String.join(",", java.util.Collections.nCopies(4, "minecraft:netherite_block"));
+        var data = com.ideomancer.ideomod.block.portal.OddstonePortalSavedData.get(helper.getLevel());
+        BlockPos a = helper.absolutePos(new BlockPos(1, 8, 1)), b = helper.absolutePos(new BlockPos(1, 8, 5));
+        data.registerPortal(address, a, "Z", a.above(), 1, 1);
+        data.registerPortal(address, b, "Z", b.above(), 1, 1);
+        buildPortalRing(helper, ModBlocks.COBBLED_ODDSTONE.get(), Blocks.NETHERITE_BLOCK);
+        if (!lightPortal(helper, 2, 1, 3)) {
+            helper.fail("a ring whose address was held by two portals that are gone did not light", new BlockPos(2, 1, 3));
+        } else if (data.getPortal(a) != null || data.getPortal(b) != null) {
+            helper.fail("the registrations of the portals that are gone were kept");
+        } else {
+            helper.succeed();
+        }
     }
 
     /** The same ring as buildPortalRing, at any z. */
@@ -2037,6 +4555,127 @@ helper.runAfterDelay(60, () -> {
      * quarters and over a wide band of distances.
      */
     // Own batch: these generate far-off chunks, and kept apart they leave the other tests' layout as it was.
+    /**
+     * Eight different items dropped into an unlinked portal at once are all thrown at once, each to its own
+     * random spot. A spot whose chunk isn't loaded loads nothing: the item waits in the list (ScatterQueue)
+     * and lands there, on the ground, when that chunk loads.
+     */
+    // Own batch: the other throw tests generate dozens of far chunks at once, and a waiting item only lands
+    // once its chunk's entities are running, which needs the land round it generated too.
+    @GameTest(template = EMPTY, timeoutTicks = 1500, batch = "portal_stream")
+    public static void unlinkedPortalThrowsAStreamThatWaitsForItsChunks(GameTestHelper helper) {
+        buildPortalRing(helper, ModBlocks.COBBLED_ODDSTONE.get(), Blocks.RAW_GOLD_BLOCK);
+        if (!lightPortal(helper, 2, 1, 3)) { helper.fail("the ring did not light"); return; }
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        Item[] items = {Items.DIRT, Items.SAND, Items.GRAVEL, Items.OAK_LOG, Items.STICK, Items.APPLE, Items.BREAD, Items.BONE};
+        java.util.List<net.minecraft.world.entity.item.ItemEntity> dropped = new java.util.ArrayList<>();
+        for (Item item : items) dropped.add(helper.spawnItem(item, 3.5F, 2.2F, 3.5F));
+        java.util.Map<java.util.UUID, com.ideomancer.ideomod.block.portal.ScatterQueue.Waiting> waiting = new java.util.HashMap<>();
+        helper.runAfterDelay(5, () -> {
+            long thrown = dropped.stream().filter(e -> e.getRemovalReason() == net.minecraft.world.entity.Entity.RemovalReason.CHANGED_DIMENSION).count();
+            if (thrown != 8) { helper.fail(thrown + " of 8 items were thrown out at once (8 expected)"); return; }
+            java.util.Set<java.util.UUID> ours = new java.util.HashSet<>();
+            for (var e : dropped) ours.add(e.getUUID());
+            for (var w : com.ideomancer.ideomod.block.portal.ScatterQueue.get(level).all()) {
+                java.util.UUID id = w.entity().getUUID("UUID");
+                if (ours.contains(id)) waiting.put(id, w);
+            }
+            if (waiting.isEmpty()) { helper.fail("none of the 8 items is waiting for its chunk: were their far chunks all loaded?"); return; }
+            // Someone goes there: the chunks stay loaded, as they do round a player.
+            for (var w : waiting.values()) {
+                level.setChunkForced(w.x() >> 4, w.z() >> 4, true);
+                level.getChunk(w.x() >> 4, w.z() >> 4);
+            }
+        });
+        int[] tick = {0};
+        helper.onEachTick(() -> {
+            if (++tick[0] <= 6 || waiting.isEmpty()) return;
+            boolean allIn = waiting.keySet().stream().allMatch(id -> level.getEntity(id) != null);
+            if (!allIn && tick[0] < 1206) return;   // up to a minute: the chunks and the land round them generate, then a once-a-second check
+            for (var entry : waiting.entrySet()) {
+                net.minecraft.world.entity.Entity e = level.getEntity(entry.getKey());
+                var w = entry.getValue();
+                if (e == null) {
+                    var still = com.ideomancer.ideomod.block.portal.ScatterQueue.get(level).all().stream()
+                            .filter(x -> x.entity().getUUID("UUID").equals(entry.getKey())).findFirst();
+                    long ck = net.minecraft.world.level.ChunkPos.asLong(w.x() >> 4, w.z() >> 4);
+                    helper.fail("an item waiting at " + w.x() + "," + w.z() + " did not land when its chunk loaded ("
+                            + (still.isPresent() ? "still waiting, tries " + still.get().tries() + " at " + still.get().x() + "," + still.get().z() : "no longer waiting")
+                            + "; chunk loaded " + (level.getChunkSource().getChunkNow(w.x() >> 4, w.z() >> 4) != null)
+                            + ", entities ticking " + level.isPositionEntityTicking(new BlockPos(w.x(), 64, w.z())) + ")");
+                    return;
+                }
+                if (Math.abs(e.getX() - (w.x() + 0.5)) > 1.5 || Math.abs(e.getZ() - (w.z() + 0.5)) > 1.5) {
+                    helper.fail("an item waiting at " + w.x() + "," + w.z() + " landed at " + e.blockPosition());
+                    return;
+                }
+            }
+            for (var w : com.ideomancer.ideomod.block.portal.ScatterQueue.get(level).all()) {
+                if (waiting.containsKey(w.entity().getUUID("UUID"))) { helper.fail("a landed item is still on the waiting list"); return; }
+            }
+            Ideomod.LOGGER.info("[GameTest] stream: 8 thrown at once, {} waited for their chunks and landed when loaded", waiting.size());
+            for (var w : waiting.values()) level.setChunkForced(w.x() >> 4, w.z() >> 4, false);
+            helper.succeed();
+        });
+    }
+
+    /** The waiting list is saved with the world: written out and read back, everything on it is still there. */
+    @GameTest(template = EMPTY, batch = "portal_throws")
+    public static void scatterWaitingListIsSavedWithTheWorld(GameTestHelper helper) {
+        var q = new com.ideomancer.ideomod.block.portal.ScatterQueue();
+        for (int i = 0; i < 3; i++) {
+            var item = new net.minecraft.world.entity.item.ItemEntity(helper.getLevel(), 0, 0, 0, new ItemStack(Items.DIAMOND, i + 1));
+            net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+            item.save(tag);
+            q.add(new com.ideomancer.ideomod.block.portal.ScatterQueue.Waiting(1000 + i * 40, -500, new BlockPos(5, 64, 5), i, tag));
+        }
+        var back = com.ideomancer.ideomod.block.portal.ScatterQueue.load(q.save(new net.minecraft.nbt.CompoundTag()));
+        java.util.Set<String> before = new java.util.HashSet<>(), after = new java.util.HashSet<>();
+        for (var w : q.all()) before.add(w.x() + "," + w.z() + "," + w.origin() + "," + w.tries() + "," + w.entity());
+        for (var w : back.all()) after.add(w.x() + "," + w.z() + "," + w.origin() + "," + w.tries() + "," + w.entity());
+        if (!before.equals(after)) helper.fail("the waiting list changed when saved and read back: " + before + " -> " + after);
+        else helper.succeed();
+    }
+
+    /**
+     * A thrown thing whose spot turns out to be void (the End) gets another spot; after the last try it is
+     * put back where it went in, as a throw with nowhere to land always was.
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 300, batch = "portal_throws")
+    public static void scatterIntoTheVoidTriesAgainThenComesBack(GameTestHelper helper) {
+        net.minecraft.server.level.ServerLevel end = helper.getLevel().getServer().getLevel(net.minecraft.world.level.Level.END);
+        if (end == null) { helper.fail("no End on this server"); return; }
+        var q = com.ideomancer.ideomod.block.portal.ScatterQueue.get(end);
+        BlockPos origin = new BlockPos(0, 80, 0);
+        net.minecraft.nbt.CompoundTag first = new net.minecraft.nbt.CompoundTag(), last = new net.minecraft.nbt.CompoundTag();
+        var a = new net.minecraft.world.entity.item.ItemEntity(end, 0, 0, 0, new ItemStack(Items.EMERALD));
+        var b = new net.minecraft.world.entity.item.ItemEntity(end, 0, 0, 0, new ItemStack(Items.GOLD_INGOT));
+        a.save(first);
+        b.save(last);
+        int x = 400, z = 400;   // the void between the main island and the outer islands
+        q.add(new com.ideomancer.ideomod.block.portal.ScatterQueue.Waiting(x, z, origin, 0, first));
+        q.add(new com.ideomancer.ideomod.block.portal.ScatterQueue.Waiting(x, z, origin, com.ideomancer.ideomod.block.portal.ScatterQueue.TRIES - 1, last));
+        // The void spot and where they went in are running (forced, as round a player): the list's
+        // once-a-second check finds them.
+        end.setChunkForced(x >> 4, z >> 4, true);
+        end.setChunkForced(0, 0, true);
+        helper.runAfterDelay(100, () -> {
+            end.setChunkForced(x >> 4, z >> 4, false);
+            end.setChunkForced(0, 0, false);
+            if (end.getEntity(a.getUUID()) != null) { helper.fail("an item landed in the void"); return; }
+            var again = q.all().stream().filter(w -> w.entity().getUUID("UUID").equals(a.getUUID())).findFirst();
+            if (again.isEmpty() || again.get().tries() != 1) { helper.fail("the item thrown into the void was not given another spot: " + again); return; }
+            net.minecraft.world.entity.Entity back = end.getEntity(b.getUUID());
+            // Where it came back out across the ground; it falls from there, as a dropped item does.
+            if (back == null || Math.abs(back.getBlockX() - origin.getX()) > 3 || Math.abs(back.getBlockZ() - origin.getZ()) > 3) {
+                helper.fail("after its last try the item did not come back where it went in: " + (back == null ? "missing" : back.blockPosition()));
+                return;
+            }
+            back.discard();
+            helper.succeed();   // the emerald's retry is left waiting: it is far off
+        });
+    }
+
     @GameTest(template = EMPTY, timeoutTicks = 400, batch = "portal_throws")
     public static void unlinkedPortalThrowsAreRandom(GameTestHelper helper) {
         net.minecraft.server.level.ServerLevel level = helper.getLevel();
@@ -2092,7 +4731,7 @@ helper.runAfterDelay(60, () -> {
         else helper.succeed();
     }
 
-    /** A ring of plain Oddstone no longer forms a portal. */
+    /** A ring of plain Oddstone does not form a portal. */
     @GameTest(template = EMPTY, batch = "portals")
     public static void plainOddstoneRingDoesNotLight(GameTestHelper helper) {
         buildPortalRing(helper, ModBlocks.ODDSTONE.get(), Blocks.GOLD_BLOCK);
@@ -2283,5 +4922,562 @@ helper.runAfterDelay(60, () -> {
             else if (!stuck.blockPosition().equals(stuckAt)) helper.fail("a boxed-in rider got off at " + stuck.blockPosition() + ", expected inside the Seat", boxed);
             else helper.succeed();
         });
+    }
+
+    // ==================== Live find 2026-11-23: an open chest beside a moving pipe line ====================
+
+    /**
+     * The Ideomancer's rig: a sticky piston lifts and lowers a row of Machine Pipes; at the top the
+     * row sits between two chests. With a player looking into the chest beside the pipe on the
+     * piston, the piston stayed up and the row stopped. That turned out to be vanilla: the chests
+     * were Trapped Chests, which give a signal while open, and a piston with a signal stays out.
+     * This holds the other half: beside an ordinary chest each short pulse must still bring the
+     * row back down, chest open or not.
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 200)
+    public static void pipeRowKeepsMovingBesideAnOpenChest(GameTestHelper helper) {
+        BlockPos piston = new BlockPos(1, 1, 5);
+        BlockPos power = new BlockPos(2, 1, 5);
+        helper.setBlock(piston, Blocks.STICKY_PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        for (int z = 1; z <= 5; z++) helper.setBlock(new BlockPos(1, 2, z), ModBlocks.MACHINE_PIPE.get());
+        BlockPos chestPos = new BlockPos(1, 3, 6);
+        helper.setBlock(chestPos, Blocks.CHEST);
+        helper.setBlock(new BlockPos(1, 3, 0), Blocks.CHEST);
+
+        // a 2-tick pulse every 10 ticks, as a Machine Engine gives
+        int[] pulses = {5, 15, 25, 45, 55, 65};
+        for (int t : pulses) {
+            helper.runAfterDelay(t, () -> helper.setBlock(power, Blocks.REDSTONE_BLOCK));
+            helper.runAfterDelay(t + 2, () -> helper.setBlock(power, Blocks.AIR));
+        }
+        String[] problem = {null};
+        Runnable rowIsDown = () -> {
+            for (int z = 1; z <= 5; z++) {
+                if (!helper.getBlockState(new BlockPos(1, 2, z)).is(ModBlocks.MACHINE_PIPE.get()) && problem[0] == null) {
+                    problem[0] = "at tick " + helper.getTick() + " the pipe row was not back down: z=" + z + " holds "
+                            + helper.getBlockState(new BlockPos(1, 2, z)).getBlock() + ", above it "
+                            + helper.getBlockState(new BlockPos(1, 3, z)).getBlock() + ", piston "
+                            + helper.getBlockState(piston);
+                }
+            }
+        };
+        helper.runAfterDelay(34, rowIsDown);          // three pulses with the chest shut
+        // The chest is opened directly, and again every 4 ticks. Forge 1.20.1 cannot put a stand-in
+        // server player into a test world (its own join code needs a live network connection and
+        // throws without one), so nobody is "looking" and the game shuts the chest 5 ticks after
+        // each opening. The 1.21.1 line's test has a player hold it open.
+        net.minecraft.world.entity.player.Player opener = helper.makeMockPlayer();
+        for (int t = 36; t <= 72; t += 4) {
+            helper.runAfterDelay(t, () -> {
+                if (helper.getBlockEntity(chestPos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
+                    chest.startOpen(opener);
+                } else if (problem[0] == null) {
+                    problem[0] = "no chest block entity";
+                }
+            });
+        }
+        helper.runAfterDelay(37, () -> {
+            if (net.minecraft.world.level.block.entity.ChestBlockEntity.getOpenCount(helper.getLevel(), helper.absolutePos(chestPos)) < 1
+                    && problem[0] == null) problem[0] = "the chest did not open";
+        });
+        helper.runAfterDelay(74, rowIsDown);          // three pulses with the chest open
+        helper.runAfterDelay(76, () -> {
+            if (problem[0] != null) helper.fail(problem[0]);
+            else helper.succeed();
+        });
+    }
+
+    // ==================== Repulser / Attractor do not conduct redstone (2026-11-23) ====================
+
+    /**
+     * A lever on top of a Repulser powers the Repulser strongly, as an Engine or repeater does. An
+     * Attractor beside it must stay unpowered: these two no longer pass power through themselves
+     * (the Ideomancer, 2026-11-23; before, an Engine on a Repulser also fired the Attractor next
+     * to it). The same the other way round.
+     */
+    @GameTest(template = EMPTY)
+    public static void rangedPistonsDoNotPassPowerOn(GameTestHelper helper) {
+        BlockPos repulser = new BlockPos(1, 1, 2), besideRepulser = new BlockPos(2, 1, 2);
+        BlockPos attractor = new BlockPos(4, 1, 4), besideAttractor = new BlockPos(5, 1, 4);
+        helper.setBlock(repulser, ModBlocks.ODDSTONE_REPULSER.get());
+        helper.setBlock(besideRepulser, ModBlocks.ODDSTONE_ATTRACTOR.get());
+        helper.setBlock(attractor, ModBlocks.ODDSTONE_ATTRACTOR.get());
+        helper.setBlock(besideAttractor, ModBlocks.ODDSTONE_REPULSER.get());
+        helper.setBlock(repulser.above(), Blocks.LEVER.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.LeverBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.FLOOR));
+        helper.setBlock(attractor.above(), Blocks.LEVER.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.LeverBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.FLOOR));
+        helper.runAfterDelay(2, () -> {
+            helper.pullLever(repulser.above());
+            helper.pullLever(attractor.above());
+        });
+        helper.runAfterDelay(6, () -> {
+            net.minecraft.world.level.block.state.properties.BooleanProperty powered =
+                    com.ideomancer.ideomod.block.piston.AbstractRangedPistonBlock.POWERED;
+            if (!helper.getBlockState(repulser).getValue(powered)) { helper.fail("the lever did not power the Repulser under it", repulser); return; }
+            if (!helper.getBlockState(attractor).getValue(powered)) { helper.fail("the lever did not power the Attractor under it", attractor); return; }
+            if (helper.getBlockState(besideRepulser).getValue(powered)) { helper.fail("power passed through the Repulser to the Attractor beside it", besideRepulser); return; }
+            if (helper.getBlockState(besideAttractor).getValue(powered)) { helper.fail("power passed through the Attractor to the Repulser beside it", besideAttractor); return; }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Empty frames do not pass redstone power on: a lever on top of an empty Iron Frame or an empty
+     * Copper Frame leaves the lamp beside it dark. A framed block with nothing inside it is just a
+     * frame: it turns into the plain frame (and so passes none either). A framed block holding
+     * stone does pass power, as stone would, and stays a framed block.
+     */
+    @GameTest(template = EMPTY)
+    public static void emptyFramesDoNotPassPowerOn(GameTestHelper helper) {
+        Block[] carriers = {ModBlocks.IRON_FRAME.get(), ModBlocks.COPPER_FRAME.get(), ModBlocks.IRON_FRAMED_BLOCK.get(), ModBlocks.IRON_FRAMED_BLOCK.get()};
+        String[] names = {"an empty Iron Frame", "an empty Copper Frame", "an empty Iron Framed Block", "an Iron Framed Block holding stone"};
+        boolean[] shouldLight = {false, false, false, true};
+        for (int i = 0; i < carriers.length; i++) {
+            BlockPos at = i == 3 ? new BlockPos(4, 1, 1) : new BlockPos(1, 1, 1 + i * 2);
+            helper.setBlock(at, carriers[i]);
+            if (i == 3 && helper.getBlockEntity(at) instanceof FramedBlockEntity fbe) {
+                net.minecraft.nbt.CompoundTag tag = fbe.saveWithoutMetadata();
+                tag.putString("InnerBlock", "minecraft:stone");
+                fbe.load(tag);
+            }
+            helper.setBlock(at.east(), Blocks.REDSTONE_LAMP);
+            helper.setBlock(at.above(), Blocks.LEVER.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.LeverBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.FLOOR));
+        }
+        helper.runAfterDelay(2, () -> {
+            for (int i = 0; i < carriers.length; i++) {
+                BlockPos at = i == 3 ? new BlockPos(4, 1, 1) : new BlockPos(1, 1, 1 + i * 2);
+                if (helper.getBlockState(at.above()).is(Blocks.LEVER)) helper.pullLever(at.above());
+            }
+        });
+        helper.runAfterDelay(8, () -> {
+            for (int i = 0; i < carriers.length; i++) {
+                BlockPos at = i == 3 ? new BlockPos(4, 1, 1) : new BlockPos(1, 1, 1 + i * 2);
+                if (!helper.getBlockState(at.above()).is(Blocks.LEVER)) { helper.fail("the lever did not stay on " + names[i], at); return; }
+                // A framed block with nothing inside is just a frame: it becomes one.
+                if (i == 2 && !helper.getBlockState(at).is(ModBlocks.IRON_FRAME.get())) {
+                    helper.fail("an empty Iron Framed Block stayed " + helper.getBlockState(at).getBlock() + ", not a plain Iron Frame", at);
+                    return;
+                }
+                if (i == 3 && !helper.getBlockState(at).is(ModBlocks.IRON_FRAMED_BLOCK.get())) {
+                    helper.fail("the framed block holding stone became " + helper.getBlockState(at).getBlock(), at);
+                    return;
+                }
+                boolean lit = helper.getBlockState(at.east()).getValue(RedstoneLampBlock.LIT);
+                if (lit != shouldLight[i]) {
+                    helper.fail("a lever on " + names[i] + (lit ? " lit" : " did not light") + " the lamp beside it", at);
+                    return;
+                }
+            }
+            helper.succeed();
+        });
+    }
+
+    // ==================== Pipes pass items while an Engine keeps moving them (2026-11-23) ====================
+
+    /**
+     * The Ideomancer's rig: an Engine pulses a sticky piston that lifts and lowers a row of Machine
+     * Pipes. An item put in at one end must still travel the row and drop into the chest at the
+     * other end. It did not at pulse interval 5, and at 10 it travelled but never reached the chest:
+     * each landing restarted the pipe's full wait.
+     */
+    private static void movingPipeRowDelivers(GameTestHelper helper, int interval, boolean chestAtRestLevel) {
+        BlockPos engine = new BlockPos(1, 1, 5);
+        helper.setBlock(new BlockPos(1, 2, 5), Blocks.STICKY_PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        for (int z = 1; z <= 5; z++) helper.setBlock(new BlockPos(1, 3, z), ModBlocks.MACHINE_PIPE.get());
+        BlockPos chestPos = new BlockPos(1, chestAtRestLevel ? 3 : 4, 0);
+        helper.setBlock(chestPos, Blocks.CHEST);
+        helper.setBlock(engine, ModBlocks.MACHINE_ENGINE.get());
+        if (!(helper.getBlockEntity(engine) instanceof com.ideomancer.ideomod.block.machine.MachineEngineBlockEntity engineBE)) {
+            helper.fail("no engine block entity", engine); return;
+        }
+        engineBE.setFuelItem(new ItemStack(Items.COAL, 8));
+        engineBE.setPulseInterval(interval);
+        if (!(helper.getBlockEntity(new BlockPos(1, 3, 5)) instanceof com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity first)) {
+            helper.fail("no pipe block entity"); return;
+        }
+        first.setTransitItem(new ItemStack(Items.COBBLESTONE));
+        first.onItemReceived(Direction.SOUTH);             // came in from the south, so it heads north
+        helper.runAfterDelay(2, () -> helper.setBlock(new BlockPos(2, 1, 5), Blocks.REDSTONE_BLOCK));   // switch the Engine on
+        helper.runAfterDelay(380, () -> {
+            int inChest = 0;
+            if (helper.getBlockEntity(chestPos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
+                for (int i = 0; i < chest.getContainerSize(); i++) if (chest.getItem(i).is(Items.COBBLESTONE)) inChest += chest.getItem(i).getCount();
+            }
+            if (inChest == 1) { helper.succeed(); return; }
+            StringBuilder where = new StringBuilder();
+            for (int y = 3; y <= 4; y++) for (int z = 1; z <= 5; z++) {
+                if (helper.getLevel().getBlockEntity(helper.absolutePos(new BlockPos(1, y, z))) instanceof com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity pipe && pipe.hasTransitItem()) {
+                    where.append(" pipe z=").append(z).append(" y=").append(y);
+                }
+            }
+            helper.fail("interval " + interval + ": after 380 ticks the chest holds " + inChest + " cobblestone; item is in" + (where.length() == 0 ? " no pipe at rest" : where));
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 400, batch = "movingpipes")
+    public static void movingPipeRowDeliversAtInterval5(GameTestHelper helper) { movingPipeRowDelivers(helper, 5, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 400, batch = "movingpipes")
+    public static void movingPipeRowDeliversAtInterval10(GameTestHelper helper) { movingPipeRowDelivers(helper, 10, true); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 400, batch = "movingpipes")
+    public static void movingPipeRowDeliversUpTopAtInterval5(GameTestHelper helper) { movingPipeRowDelivers(helper, 5, false); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 400, batch = "movingpipes")
+    public static void movingPipeRowDeliversUpTopAtInterval10(GameTestHelper helper) { movingPipeRowDelivers(helper, 10, false); }
+
+    /**
+     * The fault the post-move wait was first added beside (2026-03-15): pipes pushed back and forth
+     * spat out and duplicated their items. Eight items go into a row an Engine keeps moving at
+     * interval 5; afterwards there are still exactly eight, in the chest and the pipes together,
+     * and none lying on the ground.
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "movingpipes")
+    public static void movingPipeRowNeitherLosesNorDuplicatesItems(GameTestHelper helper) {
+        BlockPos engine = new BlockPos(1, 1, 5);
+        helper.setBlock(new BlockPos(1, 2, 5), Blocks.STICKY_PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        for (int z = 1; z <= 5; z++) helper.setBlock(new BlockPos(1, 3, z), ModBlocks.MACHINE_PIPE.get());
+        BlockPos chestPos = new BlockPos(1, 3, 0);
+        helper.setBlock(chestPos, Blocks.CHEST);
+        helper.setBlock(engine, ModBlocks.MACHINE_ENGINE.get());
+        if (!(helper.getBlockEntity(engine) instanceof com.ideomancer.ideomod.block.machine.MachineEngineBlockEntity engineBE)) {
+            helper.fail("no engine block entity", engine); return;
+        }
+        engineBE.setFuelItem(new ItemStack(Items.COAL, 8));
+        engineBE.setPulseInterval(5);
+        if (!(helper.getBlockEntity(new BlockPos(1, 3, 5)) instanceof com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity first)) {
+            helper.fail("no pipe block entity"); return;
+        }
+        first.setTransitItem(new ItemStack(Items.COBBLESTONE, 8));
+        first.onItemReceived(Direction.SOUTH);
+        helper.runAfterDelay(2, () -> helper.setBlock(new BlockPos(2, 1, 5), Blocks.REDSTONE_BLOCK));
+        helper.runAfterDelay(640, () -> helper.setBlock(new BlockPos(2, 1, 5), Blocks.AIR));     // stop, let the row come to rest
+        helper.runAfterDelay(680, () -> {
+            int inChest = 0, inPipes = 0;
+            if (helper.getBlockEntity(chestPos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
+                for (int i = 0; i < chest.getContainerSize(); i++) if (chest.getItem(i).is(Items.COBBLESTONE)) inChest += chest.getItem(i).getCount();
+            }
+            for (int y = 3; y <= 4; y++) for (int z = 1; z <= 5; z++) {
+                if (helper.getLevel().getBlockEntity(helper.absolutePos(new BlockPos(1, y, z))) instanceof com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity pipe
+                        && pipe.getTransitItem().is(Items.COBBLESTONE)) {
+                    inPipes += pipe.getTransitItem().getCount();
+                }
+            }
+            int onGround = 0;
+            for (net.minecraft.world.entity.item.ItemEntity item : helper.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    new net.minecraft.world.phys.AABB(helper.absolutePos(new BlockPos(0, 0, 0))).expandTowards(8, 6, 8))) {
+                if (item.getItem().is(Items.COBBLESTONE)) onGround += item.getItem().getCount();
+            }
+            if (inChest + inPipes == 8 && onGround == 0) helper.succeed();
+            else helper.fail("8 cobblestone went in; now " + inChest + " in the chest, " + inPipes + " in pipes, " + onGround + " on the ground");
+        });
+    }
+
+    // ==================== Fluid Pipes pass fluid while an Engine keeps moving them (2026-11-25) ====================
+
+    /**
+     * The moving-pipe rig above with Fluid Pipes: an Engine at interval 5 pulses a sticky piston that
+     * lifts and lowers a row of them. Water put in at one end must still travel the row and fill a
+     * cauldron past the other end (there is one at each height the row rests at). It never left the
+     * first pipe: each landing restarted the pipe's full wait, as the item pipe's did.
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 300, batch = "movingpipes")
+    public static void movingFluidPipeRowPassesWaterAlong(GameTestHelper helper) {
+        BlockPos engine = new BlockPos(1, 1, 5);
+        helper.setBlock(new BlockPos(1, 2, 5), Blocks.STICKY_PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        for (int z = 1; z <= 5; z++) helper.setBlock(new BlockPos(1, 3, z), ModBlocks.MACHINE_FLUID_PIPE.get());
+        BlockPos[] cauldrons = {new BlockPos(1, 3, 0), new BlockPos(1, 4, 0)};
+        for (BlockPos c : cauldrons) helper.setBlock(c, Blocks.CAULDRON);
+        helper.setBlock(engine, ModBlocks.MACHINE_ENGINE.get());
+        if (!(helper.getBlockEntity(engine) instanceof com.ideomancer.ideomod.block.machine.MachineEngineBlockEntity engineBE)) {
+            helper.fail("no engine block entity", engine); return;
+        }
+        engineBE.setFuelItem(new ItemStack(Items.COAL, 8));
+        engineBE.setPulseInterval(5);
+        if (!(helper.getBlockEntity(new BlockPos(1, 3, 5)) instanceof MachineFluidPipeBlockEntity first)) {
+            helper.fail("no fluid pipe block entity"); return;
+        }
+        first.setFluidType(FluidType.WATER);
+        first.onFluidReceived(Direction.SOUTH);            // came in from the south, so it heads north
+        helper.runAfterDelay(2, () -> helper.setBlock(new BlockPos(2, 1, 5), Blocks.REDSTONE_BLOCK));   // switch the Engine on
+        helper.runAfterDelay(250, () -> {
+            int full = 0;
+            for (BlockPos c : cauldrons) if (helper.getBlockState(c).is(Blocks.WATER_CAULDRON)) full++;
+            StringBuilder where = new StringBuilder();
+            int pipesSeen = 0;
+            for (int y = 3; y <= 4; y++) for (int z = 1; z <= 5; z++) {
+                if (helper.getLevel().getBlockEntity(helper.absolutePos(new BlockPos(1, y, z))) instanceof MachineFluidPipeBlockEntity pipe) {
+                    pipesSeen++;
+                    if (pipe.hasFluid()) where.append(" pipe z=").append(z).append(" y=").append(y);
+                }
+            }
+            if (full == 1 && where.length() == 0) { helper.succeed(); return; }
+            helper.fail("after 250 ticks " + full + " cauldron(s) hold water; water is in"
+                    + (where.length() == 0 ? " no pipe at rest (" + pipesSeen + " pipes at rest)" : where));
+        });
+    }
+
+    // ==================== Framed blocks a piston sets down pass redstone at once (2026-11-25) ====================
+
+    /**
+     * A powered repeater faces a one-block gap with a lamp on the far side. A piston pushes an Iron
+     * Framed Block holding stone into the gap and the lamp lights, as it does in the second lane,
+     * where the pushed block is plain stone. The lamp stayed dark: a piston sets the block down and
+     * tells its neighbours before the inner block is back, so they saw an empty framed block (which
+     * passes no power), and nothing told them again.
+     */
+    @GameTest(template = EMPTY)
+    public static void pushedFramedStonePassesPowerOn(GameTestHelper helper) {
+        for (int x = 0; x <= 6; x++) for (int z = 0; z <= 6; z++) helper.setBlock(x, 0, z, Blocks.STONE);
+        // lane 0: framed stone, pushed north into its gap; lane 1: plain stone, pushed south into its gap
+        BlockPos[] gap = {new BlockPos(2, 1, 1), new BlockPos(5, 1, 5)};
+        Direction[] push = {Direction.NORTH, Direction.SOUTH};
+        String[] names = {"an Iron Framed Block holding stone", "plain stone"};
+        for (int i = 0; i < 2; i++) {
+            // a repeater puts out away from its facing: this one into the gap east of it
+            helper.setBlock(gap[i].west(), Blocks.REPEATER.defaultBlockState().setValue(RepeaterBlock.FACING, Direction.WEST));
+            helper.setBlock(gap[i].west(2), Blocks.REDSTONE_BLOCK);
+            helper.setBlock(gap[i].east(), Blocks.REDSTONE_LAMP);
+            BlockPos start = gap[i].relative(push[i].getOpposite());
+            helper.setBlock(start.relative(push[i].getOpposite()), Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, push[i]));
+            if (i == 0) {
+                helper.setBlock(start, ModBlocks.IRON_FRAMED_BLOCK.get());
+                if (!(helper.getBlockEntity(start) instanceof FramedBlockEntity fbe)) { helper.fail("no framed block entity", start); return; }
+                fbe.setInnerBlock(new ResourceLocation("minecraft", "stone"));   // in the placing tick: an empty one becomes a plain frame
+            } else {
+                helper.setBlock(start, Blocks.STONE);
+            }
+        }
+        helper.runAfterDelay(5, () -> {
+            for (int i = 0; i < 2; i++) {
+                if (!helper.getBlockState(gap[i].west()).getValue(RepeaterBlock.POWERED)) { helper.fail("the repeater is not on", gap[i].west()); return; }
+                if (helper.getBlockState(gap[i].east()).getValue(RedstoneLampBlock.LIT)) { helper.fail("the lamp is lit with nothing in the gap", gap[i].east()); return; }
+                helper.setBlock(gap[i].relative(push[i].getOpposite(), 3), Blocks.REDSTONE_BLOCK);   // behind the piston: it pushes
+            }
+        });
+        helper.runAfterDelay(14, () -> {
+            for (int i = 0; i < 2; i++) {
+                Block expected = i == 0 ? ModBlocks.IRON_FRAMED_BLOCK.get() : Blocks.STONE;
+                if (!helper.getBlockState(gap[i]).is(expected)) {
+                    helper.fail(names[i] + " was not pushed into the gap (there: " + helper.getBlockState(gap[i]).getBlock() + ")", gap[i]); return;
+                }
+            }
+            if (!(helper.getBlockEntity(gap[0]) instanceof FramedBlockEntity fbe) || !fbe.hasInnerBlock() || fbe.getInnerBlock() != Blocks.STONE) {
+                helper.fail("the framed block did not keep its stone through the move", gap[0]); return;
+            }
+            for (int i = 1; i >= 0; i--) {     // the plain stone lane first: if that one is dark the rig is wrong
+                if (!helper.getBlockState(gap[i].east()).getValue(RedstoneLampBlock.LIT)) {
+                    helper.fail("the lamp behind " + names[i] + " pushed into the gap did not light", gap[i].east()); return;
+                }
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A piston pushes an Iron Framed Block holding a redstone block next to a lamp, and the lamp
+     * lights. (The same fault: the lamp was told while the block's inner block was not back yet.)
+     *
+     *   [lamp]
+     *   [landing spot] <- [framed redstone] <- [stone] <- [piston]     the stone keeps the redstone off the piston
+     */
+    @GameTest(template = EMPTY)
+    public static void pushedFramedRedstoneBlockLightsLampBesideIt(GameTestHelper helper) {
+        for (int x = 0; x <= 6; x++) for (int z = 0; z <= 6; z++) helper.setBlock(x, 0, z, Blocks.STONE);
+        BlockPos landing = new BlockPos(2, 1, 1);
+        BlockPos lamp = landing.east();
+        BlockPos start = landing.south();
+        BlockPos piston = start.south(2);
+        helper.setBlock(lamp, Blocks.REDSTONE_LAMP);
+        helper.setBlock(piston, Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.NORTH));
+        helper.setBlock(start.south(), Blocks.STONE);
+        helper.setBlock(start, ModBlocks.IRON_FRAMED_BLOCK.get());
+        if (!(helper.getBlockEntity(start) instanceof FramedBlockEntity placed)) { helper.fail("no framed block entity", start); return; }
+        placed.setInnerBlock(new ResourceLocation("minecraft", "redstone_block"));   // in the placing tick: an empty one becomes a plain frame
+        helper.runAfterDelay(5, () -> {
+            if (!helper.getBlockState(start).is(ModBlocks.IRON_FRAMED_BLOCK.get())) { helper.fail("the piston pushed before it was switched on", start); return; }
+            if (helper.getBlockState(lamp).getValue(RedstoneLampBlock.LIT)) { helper.fail("the lamp is lit before the push", lamp); return; }
+            helper.setBlock(piston.south(), Blocks.REDSTONE_BLOCK);
+        });
+        helper.runAfterDelay(14, () -> {
+            if (!(helper.getBlockEntity(landing) instanceof FramedBlockEntity fbe) || !fbe.hasInnerBlock() || fbe.getInnerBlock() != Blocks.REDSTONE_BLOCK) {
+                helper.fail("the framed redstone block was not pushed beside the lamp (there: " + helper.getBlockState(landing).getBlock() + ")", landing); return;
+            }
+            if (!helper.getBlockState(lamp).getValue(RedstoneLampBlock.LIT)) {
+                helper.fail("the lamp beside a framed redstone block a piston pushed there did not light", lamp); return;
+            }
+            helper.succeed();
+        });
+    }
+
+    // ==================== Audit (2026-11-23, with the 1.21.1 port): parts that had no test ====================
+
+    /**
+     * A Furnace Array forms, names its furnace's screen and marks it enhanced, smelts faster than a
+     * plain furnace, and lets go when the frame is broken. Nothing tested any of this before the 1.21.1 port's audit.
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 300)
+    public static void furnaceArrayFormsNamesAndSpeedsItsFurnace(GameTestHelper helper) {
+        BlockPos furnacePos = new BlockPos(3, 2, 3);
+        BlockPos front = new BlockPos(3, 2, 2);                       // a furnace faces north by default
+        for (int x = 2; x <= 4; x++) for (int y = 1; y <= 3; y++) for (int z = 2; z <= 4; z++) {
+            BlockPos at = new BlockPos(x, y, z);
+            if (at.equals(furnacePos) || at.equals(front)) continue;
+            helper.setBlock(at, Blocks.STONE_BRICKS);
+        }
+        helper.setBlock(furnacePos, Blocks.FURNACE);
+        // a plain furnace beside the test area's edge, to compare speed against
+        BlockPos plainPos = new BlockPos(0, 1, 0);
+        helper.setBlock(plainPos, Blocks.FURNACE);
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        BlockPos abs = helper.absolutePos(furnacePos);
+        // the placement event is what tells the structure manager (setBlock alone raises none)
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.event.level.BlockEvent.EntityPlaceEvent(
+                net.minecraftforge.common.util.BlockSnapshot.create(level.dimension(), level, abs), level.getBlockState(abs.below()), null));
+        for (BlockPos p : new BlockPos[]{furnacePos, plainPos}) {
+            if (helper.getBlockEntity(p) instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity f) {
+                f.setItem(0, new ItemStack(Items.RAW_IRON, 1));
+                f.setItem(1, new ItemStack(Items.COAL, 1));
+            }
+        }
+        String[] problem = {null};
+        int[] doneAt = {-1, -1};
+        helper.runAfterDelay(3, () -> {
+            if (!(helper.getBlockEntity(furnacePos) instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity f)) { problem[0] = "no furnace"; return; }
+            if (!f.getPersistentData().getBoolean(com.ideomancer.ideomod.multiblock.effects.FurnaceArrayEffect.NBT_ENHANCED)) problem[0] = "the array did not form (furnace not marked enhanced)";
+            else if (f.getCustomName() == null) problem[0] = "the array formed but did not name the furnace's screen";
+        });
+        for (int t = 100; t <= 230; t += 2) {
+            final int tt = t;
+            helper.runAfterDelay(t, () -> {
+                BlockPos[] both = {furnacePos, plainPos};
+                for (int i = 0; i < 2; i++) {
+                    if (doneAt[i] < 0 && helper.getBlockEntity(both[i]) instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity f
+                            && f.getItem(2).is(Items.IRON_INGOT)) doneAt[i] = tt;
+                }
+            });
+        }
+        helper.runAfterDelay(232, () -> {
+            if (problem[0] == null && doneAt[0] < 0) problem[0] = "the array's furnace smelted nothing in 230 ticks";
+            if (problem[0] == null && doneAt[1] >= 0 && doneAt[0] >= doneAt[1] - 20)
+                problem[0] = "the array's furnace was no faster: done at tick " + doneAt[0] + ", a plain furnace at " + doneAt[1];
+            // break the frame: the furnace lets go of its name and mark
+            BlockPos broken = new BlockPos(2, 2, 3);
+            BlockState was = helper.getBlockState(broken);
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.event.level.BlockEvent.BreakEvent(
+                    level, helper.absolutePos(broken), was, helper.makeMockPlayer()));
+            helper.setBlock(broken, Blocks.AIR);
+        });
+        helper.runAfterDelay(240, () -> {
+            if (problem[0] == null && helper.getBlockEntity(furnacePos) instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity f) {
+                if (f.getPersistentData().getBoolean(com.ideomancer.ideomod.multiblock.effects.FurnaceArrayEffect.NBT_ENHANCED)) problem[0] = "breaking the frame left the furnace marked enhanced";
+                else if (f.getCustomName() != null) problem[0] = "breaking the frame left the furnace's screen name";
+            }
+            if (problem[0] != null) helper.fail(problem[0] + " (array done at " + doneAt[0] + ", plain at " + doneAt[1] + ")");
+            else helper.succeed();
+        });
+    }
+
+    /**
+     * Every data file of ours is actually loaded: each recipe, advancement and loot table file has
+     * its entry in the game, every block has its loot table, every block that needs a tool is in a
+     * mineable tag, and our tags are not empty.
+     */
+    @GameTest(template = EMPTY)
+    public static void everyDataFileIsLoaded(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var resources = server.getResourceManager();
+        java.util.List<String> problems = new java.util.ArrayList<>();
+        java.util.function.BiFunction<String, ResourceLocation, ResourceLocation> idOf = (folder, file) ->
+                new ResourceLocation(file.getNamespace(),
+                        file.getPath().substring(folder.length() + 1, file.getPath().length() - ".json".length()));
+        java.util.function.Predicate<ResourceLocation> ours = rl -> rl.getNamespace().equals(Ideomod.MOD_ID) && rl.getPath().endsWith(".json");
+
+        int recipes = 0, advancements = 0, lootTables = 0;
+        for (ResourceLocation file : resources.listResources("recipes", ours).keySet()) {
+            recipes++;
+            if (server.getRecipeManager().byKey(idOf.apply("recipes", file)).isEmpty()) problems.add("recipe not loaded: " + file.getPath());
+        }
+        for (ResourceLocation file : resources.listResources("advancements", ours).keySet()) {
+            advancements++;
+            if (server.getAdvancements().getAdvancement(idOf.apply("advancements", file)) == null) problems.add("advancement not loaded: " + file.getPath());
+        }
+        for (ResourceLocation file : resources.listResources("loot_tables", ours).keySet()) {
+            lootTables++;
+            if (server.getLootData().getLootTable(idOf.apply("loot_tables", file)) == net.minecraft.world.level.storage.loot.LootTable.EMPTY) problems.add("loot table not loaded: " + file.getPath());
+        }
+        if (recipes == 0) problems.add("no recipe files found at all");
+        if (advancements == 0) problems.add("no advancement files found at all");
+        if (lootTables == 0) problems.add("no loot table files found at all");
+
+        for (Block block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+            ResourceLocation id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block);
+            if (!id.getNamespace().equals(Ideomod.MOD_ID)) continue;
+            ResourceLocation lootId = block.getLootTable();
+            if (!lootId.equals(net.minecraft.world.level.storage.loot.BuiltInLootTables.EMPTY)
+                    && server.getLootData().getLootTable(lootId) == net.minecraft.world.level.storage.loot.LootTable.EMPTY) {
+                problems.add("block with no loot table: " + id.getPath());
+            }
+            BlockState state = block.defaultBlockState();
+            if (state.requiresCorrectToolForDrops()
+                    && !state.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE) && !state.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_AXE)
+                    && !state.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_SHOVEL) && !state.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_HOE)) {
+                problems.add("block needs a tool but is in no mineable tag: " + id.getPath());
+            }
+        }
+
+        java.util.List<net.minecraft.tags.TagKey<Block>> blockTags = java.util.List.of(
+                com.ideomancer.ideomod.registry.ModTags.PORTAL_CORNER_BLOCKS, com.ideomancer.ideomod.registry.ModTags.FRAMEABLE_BLOCKS,
+                com.ideomancer.ideomod.registry.ModTags.FURNACE_ARRAY_FRAME, com.ideomancer.ideomod.registry.ModTags.IMMOVABLE_WHEN_FRAMED);
+        for (var tag : blockTags) {
+            if (net.minecraft.core.registries.BuiltInRegistries.BLOCK.getTag(tag).map(net.minecraft.core.HolderSet::size).orElse(0) == 0) problems.add("empty block tag: " + tag.location());
+        }
+        java.util.List<net.minecraft.tags.TagKey<Item>> itemTags = java.util.List.of(
+                com.ideomancer.ideomod.registry.ModTags.Items.PULSER_ITEMS, com.ideomancer.ideomod.registry.ModTags.Items.TRANSMITTER_ITEMS,
+                net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.ITEM, new ResourceLocation("forge", "nuggets/copper")));
+        for (var tag : itemTags) {
+            if (net.minecraft.core.registries.BuiltInRegistries.ITEM.getTag(tag).map(net.minecraft.core.HolderSet::size).orElse(0) == 0) problems.add("empty item tag: " + tag.location());
+        }
+
+        if (problems.isEmpty()) helper.succeed();
+        else helper.fail(problems.size() + " data problem(s): " + String.join("; ", problems.subList(0, Math.min(12, problems.size()))));
+    }
+
+    /**
+     * A world built with the Machine Mod keeps its machine contents and seats: its machinemod: names
+     * for block entity types and entity types stand for ours (registry aliases). Blocks and items go
+     * through Forge's missing-mappings event when a world loads, which a test world never raises.
+     */
+    @GameTest(template = EMPTY)
+    public static void machineModNamesStandForOurs(GameTestHelper helper) {
+        String problem = null;
+        if (net.minecraftforge.registries.ForgeRegistries.BLOCK_ENTITY_TYPES.getValue(new ResourceLocation("machinemod", "machine_frame"))
+                != com.ideomancer.ideomod.registry.ModBlockEntities.MACHINE_FRAME.get()) problem = "machinemod:machine_frame is not our block entity type";
+        else if (net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(new ResourceLocation("machinemod", "machine_seat"))
+                != com.ideomancer.ideomod.registry.ModEntities.MACHINE_SEAT.get()) problem = "machinemod:machine_seat is not our seat entity";
+        if (problem != null) helper.fail(problem);
+        else helper.succeed();
+    }
+
+    /** Other mods' pipes and tanks can reach a Fluid Pipe: it offers a fluid handler on every face, a full one holding a bucket's worth. */
+    @GameTest(template = EMPTY)
+    public static void fluidPipeOffersAFluidHandler(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 1, 2);
+        helper.setBlock(pos, ModBlocks.MACHINE_FLUID_PIPE.get());
+        if (!(helper.getBlockEntity(pos) instanceof MachineFluidPipeBlockEntity pipe)) { helper.fail("no pipe", pos); return; }
+        pipe.setFluidType(FluidType.WATER);
+        var handler = pipe.getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.FLUID_HANDLER, Direction.UP).orElse(null);
+        if (handler == null) { helper.fail("no fluid handler on a Fluid Pipe", pos); return; }
+        var held = handler.getFluidInTank(0);
+        if (held.getFluid() != net.minecraft.world.level.material.Fluids.WATER || held.getAmount() != 1000) {
+            helper.fail("a full water pipe reports " + held.getAmount() + " of " + held.getFluid(), pos); return;
+        }
+        helper.setBlock(pos.east(), ModBlocks.MACHINE_PIPE.get());
+        if (!helper.getBlockEntity(pos.east()).getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.ITEM_HANDLER, Direction.UP).isPresent()) {
+            helper.fail("no item handler on a Machine Pipe", pos.east()); return;
+        }
+        helper.succeed();
     }
 }

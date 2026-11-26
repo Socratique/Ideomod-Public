@@ -104,7 +104,6 @@ public class Ideomod {
 
     /**
      * Registers all stickiness rules for the mod.
-     * See STICKINESS_SYSTEM.md for full documentation.
      */
     private void registerStickinessRules() {
         // ================================================================
@@ -239,11 +238,17 @@ public class Ideomod {
 
     private void registerFrameActivationTickHandler() {
         MinecraftForge.EVENT_BUS.register(new FrameActivation.TickHandler());
+        // Machine blocks set down by a piston look at their redstone input once the whole group is down.
+        MinecraftForge.EVENT_BUS.register(com.ideomancer.ideomod.block.machine.MachineLanding.class);
+        // A broken full Fluid Pipe's fluid is put down where it stood, once the pipe is gone.
+        MinecraftForge.EVENT_BUS.register(com.ideomancer.ideomod.block.machine.FluidLeftBehind.class);
         LOGGER.info("Registered frame activation tick handler");
     }
 
     private void registerPortalEventHandlers() {
         MinecraftForge.EVENT_BUS.register(new EnderPearlPortalHandler());
+        // Items and mobs thrown by unlinked portals into chunks that aren't loaded wait for them to load.
+        MinecraftForge.EVENT_BUS.register(com.ideomancer.ideomod.block.portal.ScatterQueue.class);
         LOGGER.info("Registered ender pearl portal activation handler");
     }
 }

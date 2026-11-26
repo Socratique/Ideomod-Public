@@ -24,7 +24,20 @@
                   }
                 }
               ],
-              "name": "ideomod:hollow_stone"
+              "name": "ideomod:hollow_stone",
+              "functions": [
+                {
+                  "function": "minecraft:copy_nbt",
+                  "source": "block_entity",
+                  "ops": [
+                    {
+                      "source": "InnerBlock",
+                      "target": "BlockEntityTag.InnerBlock",
+                      "op": "replace"
+                    }
+                  ]
+                }
+              ]
             },
             {
               "type": "minecraft:item",

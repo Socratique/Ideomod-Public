@@ -26,7 +26,7 @@ import org.jetbrains.annotations.Nullable;
  *      Oddstone-to-oddstone connections resolve via sympathetic movement only.
  *
  * PORTAL FRAMES: upright rings of Cobbled Oddstone (with a mineral block at each corner)
- * form Oddstone portals (the Ideomancer, 2026-11-02; plain Oddstone before). Breaking or
+ * form Oddstone portals. Breaking or
  * moving one closes the portal (see OddstonePortalHandler).
  *
  * Written by Claude, directed and guided by The Ideomancer.

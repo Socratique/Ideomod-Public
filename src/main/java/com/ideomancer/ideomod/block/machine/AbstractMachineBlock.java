@@ -203,6 +203,18 @@ public abstract class AbstractMachineBlock extends Block implements EntityBlock,
         return IMachineFamily.canMachineFamilyStickTo(getMachineType(), other);
     }
 
+    /**
+     * Whether a piston is setting this block down. Vanilla says so (movedByPiston) when a move runs its
+     * course, but a move cut short (finalTick: one piston's move interrupted by another, as in fast
+     * flying-machine engines) places the block as a plain placement. The mod marks that landing itself
+     * (MovingBlockEntityData), so both count as a piston landing.
+     */
+    public static boolean placedByPiston(Level level, BlockPos pos, boolean movedByPiston) {
+        return movedByPiston || (!level.isClientSide()
+                && com.ideomancer.ideomod.block.movement.MovingBlockEntityData.isLanding(
+                        level.dimension().location().toString(), pos));
+    }
+
     // ========================================================================
     // LIFECYCLE -- FrameActivation recalculation
     // ========================================================================
@@ -210,6 +222,7 @@ public abstract class AbstractMachineBlock extends Block implements EntityBlock,
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos,
                          BlockState oldState, boolean movedByPiston) {
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
         super.onPlace(state, level, pos, oldState, movedByPiston);
         if (!level.isClientSide() && !state.is(oldState.getBlock())) {
             FrameActivation.markDirty(level, pos);
@@ -220,7 +233,7 @@ public abstract class AbstractMachineBlock extends Block implements EntityBlock,
     public void onRemove(BlockState state, Level level, BlockPos pos,
                           BlockState newState, boolean movedByPiston) {
         if (!state.is(newState.getBlock())) {
-            // FIX 2026-03-29: Added !movedByPiston guard to match FrameBlock/FramedBlock.
+            // Added !movedByPiston guard to match FrameBlock/FramedBlock.
             // During piston movement, blocks are temporarily removed and re-placed.
             // Triggering FrameActivation.markDirty here would cause unnecessary
             // frame network recalculations mid-move and could deactivate frames
@@ -232,13 +245,55 @@ public abstract class AbstractMachineBlock extends Block implements EntityBlock,
         super.onRemove(state, level, pos, newState, movedByPiston);
     }
 
+    /**
+     * The one way in for neighbour changes. A block a piston has just set down ignores them until
+     * MachineLanding has handed it to {@link #afterLanding}: the blocks moved with it are still
+     * landing around it, and its own saved data may not be back yet. Subclasses say what they do
+     * about a neighbour change in {@link #onNeighborChanged}.
+     */
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
-                                 Block neighborBlock, BlockPos neighborPos, boolean movedByPiston) {
+    public final void neighborChanged(BlockState state, Level level, BlockPos pos,
+                                       Block neighborBlock, BlockPos neighborPos, boolean movedByPiston) {
+        if (!level.isClientSide() && MachineLanding.isSettling(level, pos)) return;
+        onNeighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
+    }
+
+    /** What this block does when something beside it changes (a lever flipped, a block placed or gone). */
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
+                                     Block neighborBlock, BlockPos neighborPos, boolean movedByPiston) {
         super.neighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
         if (!level.isClientSide()) {
             FrameActivation.markDirty(level, pos);
         }
+    }
+
+    /**
+     * Called once by MachineLanding after a piston move, when this block and everything moved with it
+     * are down and have their data back. What the block knew of its input before the move is in its
+     * block entity, untouched; the world around it is as it will stay. The default is the block's
+     * ordinary look at its neighbours, so a signal standing where it landed is a signal that has come
+     * on, one left behind is a signal that has gone, and a source that moved along is no change.
+     * Override only for something the ordinary look cannot know (and call super).
+     */
+    protected void afterLanding(BlockState state, Level level, BlockPos pos, MachineFrameBlockEntity be) {
+        neighborChanged(state, level, pos, this, pos, false);
+        // A block that watches only its input side while it is on (a Repeater, a Transformer) turns
+        // off if that side is empty here; a signal on another side is then news to it.
+        ThreadLocal<BlockPos> guard = inputReadGuard();
+        net.minecraft.core.Direction input = be.getInputFace();
+        if (guard != null && input != null && getRedstoneOutput(level.getBlockState(pos)) > 0
+                && MachineRedstoneHelper.getIncomingSignalFromFace(level, pos, input, guard) <= 0) {
+            MachineLanding.lookAgainWhenOff(level, pos);
+        }
+    }
+
+    /**
+     * For a block whose output simply follows its input side: the marker its getSignal checks so
+     * that it does not read its own output back. Null (the default) for every other block.
+     */
+    @Nullable
+    protected ThreadLocal<BlockPos> inputReadGuard() {
+        return null;
     }
 
     /**
@@ -274,9 +329,35 @@ public abstract class AbstractMachineBlock extends Block implements EntityBlock,
         if (be instanceof MachineFrameBlockEntity machineEntity
                 && !machineEntity.getSpecializationItem().isEmpty()) {
             drops.clear();
-            drops.add(MachineSwapHelper.createDrop(this, machineEntity));
+            drops.add(createDropStack(machineEntity, builder));
+            return drops;
+        }
+
+        // Destroyed while a piston was moving it: drop what it carries, once. Standing still, the
+        // block's item carries the slot's item and onRemove spills the rest (a Storage's nine
+        // slots, a pipe's item in transit, an Engine's fuel). A moving block has no onRemove of
+        // ours, so the rest is dropped here too.
+        if (com.ideomancer.ideomod.block.movement.MovingBlockEntityData.takeCarriedForDrops(state, builder)
+                instanceof MachineFrameBlockEntity carried) {
+            if (!carried.getSpecializationItem().isEmpty()) {
+                drops.clear();
+                drops.add(createDropStack(carried, builder));
+            }
+            for (int slot = 1; slot < carried.getContainerSize(); slot++) {
+                ItemStack held = carried.getItem(slot);
+                if (!held.isEmpty()) drops.add(held);
+            }
         }
         return drops;
+    }
+
+    /**
+     * This block's item for a block that is dropping: it carries the slot's item and nothing else.
+     * {@code be} is the block's own block entity, or (destroyed in mid-move) one made from what the
+     * moving block carried, which is not in the world.
+     */
+    protected ItemStack createDropStack(MachineFrameBlockEntity be, LootParams.Builder builder) {
+        return MachineSwapHelper.createDrop(this, be);
     }
 
     /**

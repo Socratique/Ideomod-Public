@@ -40,8 +40,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * DEBUG STICK:
  * ============
  * Players holding the Structure Debug Stick receive chat notifications for
- * portal registration, linking, and deactivation events. Same pattern as
- * StructureManager's debug notifications.
+ * portal registration, linking, and deactivation events.
  *
  * All methods are static — this is a utility class, not a block.
  * Called by OddstoneBlock.onRemove(), OddstoneBlock.neighborChanged(),
@@ -163,6 +162,7 @@ public class OddstonePortalHandler {
         BlockPos registrationPos = frameBL; // BL corner is the registration key
         String axisStr = frame.axis == Direction.Axis.X ? "X" : "Z";
 
+        data.dropGone(level, registrationPos, frame.address);
         OddstonePortalSavedData.RegisterResult result =
                 data.registerPortal(frame.address, registrationPos, axisStr,
                         interiorBL, interiorWidth, interiorHeight);

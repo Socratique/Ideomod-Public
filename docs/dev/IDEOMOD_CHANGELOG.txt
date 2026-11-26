@@ -1,5 +1,73 @@
 # Ideomod Changelog
 
+## [2026-11-26] The public source now comes from the trunk by generation
+
+Ideomod-Public is the portions of Ideomod the Ideomancer accepts for public view. Until today its src/
+folder was kept alike with the private repository by hand, and it had fallen behind. From here src/ is
+made from the private repository (the trunk) by its generator, the same one that makes the Machine Mod,
+so a change is written once. Do not edit src/ here: it is overwritten the next time it is generated.
+Everything outside src/ (README, build files, version number, docs, tools) stays this repository's own.
+The Ideomancer accepted everything so far, so this first run brings the whole trunk as it stands today:
+73 files changed, 27 new. The version number is unchanged.
+
+Kept as this repository's own inside src/: the Continents world type (2026-11-15), which the trunk does
+not have. Its worldgen files, the world preset tag that lists it and its name in the language file are
+left as they were.
+
+New blocks:
+- The Placer (Odd Family), the inverse of the Drill: nine slots; on a redstone pulse it places one block
+  from its slots into the space in front. Moves with its items.
+- The Machine Counter (a Note Block in the slot): one output pulse every N input pulses, N set in its GUI.
+
+Hollowstone:
+- Any full block can go in, also blocks that normally have a block entity (furnace, barrel, dispenser):
+  inside it is only held and shown. Items carrying data of their own are refused, so nothing is lost.
+- The inner block faces the way its own placement rules give (a furnace faces the player, a log lies along
+  the clicked face). A filled Hollowstone item placed by a player turns its inner block the same way.
+- With a see-through block inside (glass, ice, slime, leaves) the inside of the shell is drawn dark, so you
+  cannot look straight through.
+- Pistons, and everything else that moves blocks, now move Hollowstone, filled or not. One holding obsidian,
+  crying obsidian, reinforced deepslate or an unbreakable block does not move. Destroyed in mid-move, a
+  filled one drops the block inside.
+
+A broken block leaves its contents behind:
+- A full Fluid Pipe that is broken leaves its water or lava where it stood and drops as an empty Fluid
+  Pipe. Fluid Pipe items from before that carry a full bucket still place as full pipes.
+- A Machine Pipe drops the item it was passing on beside itself, as a Machine Storage does its nine slots.
+- A machine block or framed block destroyed while a piston is moving it drops what it would standing still.
+
+Machine blocks:
+- No machine block passes redstone power through itself; nor do the Oddstone Repulser and Attractor. A
+  framed block with nothing inside becomes the plain frame of its material.
+- Nothing that holds items can go in a machine slot (machine items that carry an item, shulker boxes,
+  filled bundles), so machine blocks can no longer be nested until the saved data breaks.
+- A Pulser counts a pulse shorter than its reaction time, as the Toggle, Timer and Repeater already did.
+- A machine block set down by a piston while on stays silent for that moment and then tells its
+  neighbours. 0-tick moves are treated like any other piston landing. A signal source that moves together
+  with a Pulser, Timer or Track is not a new signal.
+- Machine Pipes and Fluid Pipes keep counting their wait while a piston moves them, so a moving row passes
+  things along. A Fluid Pipe waits while a block beside its outlet is still being moved.
+- A pushed framed block passes redstone as soon as it lands.
+- A switched-on Grabber is grabbed like slime and holds other machine blocks.
+- A framed Odd Slime item shows its frame.
+
+Portals:
+- An unlinked portal no longer loads or generates the ground where it throws items and mobs: they wait,
+  saved with the world, until that chunk loads. Players and ender pearls are thrown at once as before.
+- A portal whose blocks went without being broken is dropped when its address is lit again.
+- Coming through a linked portal near the edge of the opening, you come out inside the opening.
+
+Other:
+- New Oddstone and Odd Slime textures and a new Odd Slime model.
+- Pushing Oddstone near a long natural vein no longer follows its links far underground.
+- A full Fluid Pipe placed from its dropped item no longer comes back empty.
+
+Build: the game test server has its own folder (run-gametest) and its world is deleted before each run
+(build.gradle, .gitignore). The mixin list gained ShulkerBoxBlockEntityMixin, ShulkerBoxSlotMixin and
+BundleItemMixin. mods.toml is unchanged.
+
+Game tests: the trunk's tests come with the source. 240 of 240 pass here.
+
 ## [2026-11-18] Circuits keep working while moved; short pulses count
 
 Found by new circuit GameTests (batch "circuits": four machine-block circuits on a strip of iron frames,

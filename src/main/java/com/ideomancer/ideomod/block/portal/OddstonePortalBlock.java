@@ -240,6 +240,7 @@ public class OddstonePortalBlock extends Block {
         }
     }
 
+
     /**
      * Teleports the entity to the linked partner portal, preserving their
      * relative position within the portal frame.
@@ -278,6 +279,14 @@ public class OddstonePortalBlock extends Block {
 
         if (partnerEntry == null) {
             Ideomod.LOGGER.warn("Partner portal at {} not found in registry", partnerPos);
+            scatterTeleport(level, entity);
+            return;
+        }
+        if (OddstonePortalSavedData.isGone(level, partnerEntry)) {
+            // Its blocks went without it being broken (a world edit, a deleted region): this portal is
+            // unlinked now, and acts like it.
+            Ideomod.LOGGER.info("Partner portal at {} is gone: unlinking it", partnerPos);
+            data.unregisterPortal(partnerPos);
             scatterTeleport(level, entity);
             return;
         }
@@ -345,6 +354,15 @@ public class OddstonePortalBlock extends Block {
         // -- Step 4: Map fractions to partner coordinates --
         double targetH = partnerBounds.minH + hFraction * (partnerBounds.maxH - partnerBounds.minH);
         double targetV = partnerBounds.minV + vFraction * (partnerBounds.maxV - partnerBounds.minV);
+        // Keep the whole body inside the opening: the fraction is of the feet, so going in near the
+        // top of a tall portal used to put the head in the top frame of a short one.
+        double halfWidth = entity.getBbWidth() / 2.0;
+        targetV = Math.max(partnerBounds.minV, Math.min(targetV, partnerBounds.maxV - entity.getBbHeight()));
+        if (partnerBounds.maxH - partnerBounds.minH >= 2 * halfWidth) {
+            targetH = Math.max(partnerBounds.minH + halfWidth, Math.min(targetH, partnerBounds.maxH - halfWidth));
+        } else {
+            targetH = (partnerBounds.minH + partnerBounds.maxH) / 2.0;
+        }
 
         double targetX, targetY, targetZ;
         if (partnerAxis == Direction.Axis.X) {
@@ -564,6 +582,13 @@ public class OddstonePortalBlock extends Block {
     // ========================================================================
 
     private void scatterTeleport(ServerLevel level, Entity entity) {
+        // Items and mobs: their own random spot, and nothing is loaded for them; if the spot's chunk is
+        // not loaded they wait there until it is (ScatterQueue). Players, and thrown ender pearls (which
+        // would teleport their thrower whenever they finally landed), are thrown at once, as before.
+        if (!(entity instanceof ServerPlayer) && !(entity instanceof net.minecraft.world.entity.projectile.ThrownEnderpearl)) {
+            ScatterQueue.throwOut(level, entity);
+            return;
+        }
         BlockPos targetPos = findScatterTarget(level, entity.blockPosition());
         if (targetPos == null) {
             // Every try landed over the void (the End): nothing is thrown out into it.
@@ -624,7 +649,7 @@ public class OddstonePortalBlock extends Block {
 
     /** A random spot in the column, below the ceiling, with a solid floor and two blocks of air; null if none. */
     @Nullable
-    private static BlockPos randomPlaceToStand(ServerLevel level, int x, int z) {
+    static BlockPos randomPlaceToStand(ServerLevel level, int x, int z) {
         int bottom = level.getMinBuildHeight() + 1;
         int top = level.getMinBuildHeight() + level.dimensionType().logicalHeight() - 2;
         java.util.List<Integer> spots = new java.util.ArrayList<>();
@@ -673,7 +698,7 @@ public class OddstonePortalBlock extends Block {
      * The copy keeps the same UUID and everything saved on it (contents, name,
      * leash, health), and the cooldown, so it does not go straight back.
      */
-    private static Entity moveThrough(ServerLevel level, Entity entity, double x, double y, double z,
+    static Entity moveThrough(ServerLevel level, Entity entity, double x, double y, double z,
                                       float yaw, float pitch, Vec3 motion) {
         if (entity instanceof ServerPlayer player) {
             player.teleportTo(level, x, y, z, yaw, pitch);

@@ -164,7 +164,7 @@ public class MachineStorageBlockEntity extends MachineFrameBlockEntity {
 
     @Override
     public boolean canPlaceItemThroughFace(int slot, ItemStack stack, @Nullable Direction direction) {
-        return slot >= FIRST_SLOT;
+        return slot >= FIRST_SLOT && canPlaceItem(slot, stack);
     }
 
     @Override
@@ -256,15 +256,21 @@ public class MachineStorageBlockEntity extends MachineFrameBlockEntity {
     @Override
     public void load(CompoundTag tag) {
         super.load(tag);
+        if (this.readingClientUpdate) return; // the update clients get has neither; see getUpdateTag
         readStorage(tag);
         readServerState(tag);
     }
 
+    /**
+     * Clients are not sent what the Storage holds. Nothing draws it; only the open GUI shows it,
+     * and the menu sends the player looking at it each slot on its own. (Until 2026-11-26 all
+     * nine slots went to every client near the block on every update: nine shulker boxes of
+     * heavy items made that one very large packet.) Reading this update leaves the client's
+     * copy of the slots alone (load), so an open GUI keeps what the menu gave it.
+     */
     @Override
     public CompoundTag getUpdateTag() {
-        CompoundTag tag = super.getUpdateTag();
-        writeStorage(tag); // load() replaces the contents, so a sync must carry them
-        return tag;
+        return super.getUpdateTag();
     }
 
     @Override

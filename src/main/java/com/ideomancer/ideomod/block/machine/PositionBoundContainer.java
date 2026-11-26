@@ -110,6 +110,20 @@ public class PositionBoundContainer implements Container {
         return be != null ? be.getTimerDuration() : 20;
     }
 
+    public boolean isCounter() {
+        return level.getBlockState(pos).getBlock() instanceof MachineCounterBlock;
+    }
+
+    public int getCounterTarget() {
+        MachineFrameBlockEntity be = getBE();
+        return be != null ? be.getCounterTarget() : 4;
+    }
+
+    public int getCounterCount() {
+        MachineFrameBlockEntity be = getBE();
+        return be != null ? be.getCounterCount() : 0;
+    }
+
     public boolean isEngine() {
         return getEngineBE() != null;
     }
@@ -276,13 +290,17 @@ public class PositionBoundContainer implements Container {
 
     @Override
     public boolean canPlaceItem(int slot, ItemStack stack) {
+        // Each block entity's own canPlaceItem keeps out items that must not be nested (ContainerNesting).
         if (slot >= 1) {
-            if (getStorageBE() != null) return true;
+            MachineStorageBlockEntity storage = getStorageBE();
+            if (storage != null) return storage.canPlaceItem(slot, stack);
             if (slot > 1) return false;
         }
         if (slot == MachinePipeBlockEntity.TRANSIT_SLOT) {
-            if (getPipeBE() != null) return true;
-            if (getEngineBE() != null) return net.minecraftforge.common.ForgeHooks.getBurnTime(stack, null) > 0;
+            MachinePipeBlockEntity pipe = getPipeBE();
+            if (pipe != null) return pipe.canPlaceItem(slot, stack);
+            MachineEngineBlockEntity engine = getEngineBE();
+            if (engine != null) return net.minecraftforge.common.ForgeHooks.getBurnTime(stack, null) > 0 && engine.canPlaceItem(slot, stack);
             return false;
         }
         MachineFrameBlockEntity be = getBE();

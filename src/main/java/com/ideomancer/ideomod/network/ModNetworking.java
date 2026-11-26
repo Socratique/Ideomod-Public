@@ -64,6 +64,12 @@ public class ModNetworking {
                 .consumerMainThread(EnginePulseIntervalPacket::handle)
                 .add();
 
+        CHANNEL.messageBuilder(CounterTargetPacket.class, packetId++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(CounterTargetPacket::encode)
+                .decoder(CounterTargetPacket::decode)
+                .consumerMainThread(CounterTargetPacket::handle)
+                .add();
+
         CHANNEL.messageBuilder(ConfigSyncPacket.class, packetId++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(ConfigSyncPacket::encode)
                 .decoder(ConfigSyncPacket::decode)

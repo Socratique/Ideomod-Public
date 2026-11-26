@@ -38,7 +38,7 @@ import com.ideomancer.ideomod.block.machine.MachineFrameBlock;
  */
 public class FrameBlock extends Block implements IFrameBlock, SimpleWaterloggedBlock {
 
-    public static final BooleanProperty ACTIVE = BooleanProperty.create("active");
+    public static final BooleanProperty ACTIVE = com.ideomancer.ideomod.block.ModBlockStateProperties.ACTIVE;
     public static final BooleanProperty WATERLOGGED = BlockStateProperties.WATERLOGGED;
 
     private final FrameMaterial frameMaterial;

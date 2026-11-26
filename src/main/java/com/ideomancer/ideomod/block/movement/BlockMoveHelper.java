@@ -181,11 +181,9 @@ public class BlockMoveHelper {
                 } else if (srcState.getBlock() instanceof HollowstoneBlock) {
                     BlockEntity srcBe = level.getBlockEntity(sourcePos);
                     if (srcBe instanceof HollowstoneBlockEntity hollowBE) {
-                        ResourceLocation innerBlockId = hollowBE.getInnerBlockId();
-                        if (innerBlockId != null) {
-                            BlockPos destPos = sourcePos.relative(pushDir);
-                            // Dummy facing/innerSticky — renderer uses defaultBlockState for hollowstone
-                            MovingFrameData.store(destPos, innerBlockId, Direction.NORTH, 0);
+                        BlockState innerState = hollowBE.getInnerState();
+                        if (innerState != null) {
+                            MovingFrameData.storeHollowstone(sourcePos.relative(pushDir), innerState);
                         }
                     }
                 }

@@ -46,7 +46,7 @@ import com.ideomancer.ideomod.registry.ModBlockEntities;
 public class MachinePipeBlock extends AbstractMachineBlock {
 
     /** True when the transit slot contains items. Drives texture swap. */
-    public static final BooleanProperty FILLED = BooleanProperty.create("filled");
+    public static final BooleanProperty FILLED = com.ideomancer.ideomod.block.ModBlockStateProperties.FILLED;
 
     public MachinePipeBlock(Properties properties) {
         super(properties);
@@ -94,9 +94,9 @@ public class MachinePipeBlock extends AbstractMachineBlock {
     // ========================================================================
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block neighborBlock, BlockPos neighborPos, boolean movedByPiston) {
-        super.neighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
+        super.onNeighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
         // Redstone state is checked each tick, no blockstate update needed
     }
 
@@ -247,10 +247,12 @@ public class MachinePipeBlock extends AbstractMachineBlock {
             if (!MachineSwapHelper.isSwapping() && !movedByPiston) {
                 BlockEntity be = level.getBlockEntity(pos);
                 if (be instanceof MachinePipeBlockEntity pipeEntity && pipeEntity.hasTransitItem()) {
-                    Block.popResource(level, pos, pipeEntity.getTransitItem().copy());
-                    // Clear directly via removeItemNoUpdate to avoid updateFilledState
-                    // calling level.setBlock() during removal (which would re-place the block)
-                    pipeEntity.removeItemNoUpdate(MachinePipeBlockEntity.TRANSIT_SLOT);
+                    // Taken out directly via removeItemNoUpdate to avoid updateFilledState
+                    // calling level.setBlock() during removal (which would re-place the block).
+                    // Spilled the way a Machine Storage spills its slots (2026-11-26; it was
+                    // Block.popResource, which drops nothing when the doTileDrops rule is off).
+                    net.minecraft.world.Containers.dropItemStack(level, pos.getX(), pos.getY(), pos.getZ(),
+                            pipeEntity.removeItemNoUpdate(MachinePipeBlockEntity.TRANSIT_SLOT));
                 }
             }
             if (!level.isClientSide()) {

@@ -71,6 +71,8 @@ public class MachineFrameBlockEntity extends BlockEntity
     private static final String TAG_TRACK_INPUTS = "TrackInputs";
     private static final String TAG_PENDING_EDGE = "PendingEdge";
     private static final String TAG_TIMER_DURATION = "TimerDuration";
+    private static final String TAG_COUNTER_TARGET = "CounterTarget";
+    private static final String TAG_COUNTER_COUNT = "CounterCount";
     private static final String TAG_TIMER_TICKS_REMAINING = "TimerTicksRemaining";
     private static final String TAG_PULSER_TICKS_REMAINING = "PulserTicksRemaining";
     private static final String TAG_TRANSMITTER_SIGNAL = "TransmitterSignal";
@@ -140,6 +142,11 @@ public class MachineFrameBlockEntity extends BlockEntity
     // they always did. (It used to be a fixed 20, so the setting had no effect on new Timers.)
     private int timerDuration = IdeomodConfig.getTimerDefaultDuration();
 
+    /** Machine Counter: fires on every Nth rising edge (N = counterTarget, 1-256). */
+    private int counterTarget = 4;
+    /** Machine Counter: rising edges counted since it last fired. */
+    private int counterCount = 0;
+
     /**
      * Countdown ticks remaining for the Machine Timer. When the timer
      * turns on, this is set to timerDuration and decrements each tick.
@@ -189,12 +196,11 @@ public class MachineFrameBlockEntity extends BlockEntity
     private boolean movementPendingTick = false;
 
     /**
-     * Transient flag: true for 1 tick after this block is placed by piston
-     * movement. While true, edge-triggered machines (Grabber) suppress
-     * neighborChanged processing to avoid spurious toggles from intermediate
-     * states during the push group settlement period (blocks are placed one
-     * by one, so some neighbors are briefly missing). Cleared by scheduled
-     * tick. NOT saved to disk — only relevant during the settlement window.
+     * Transient flag: true from the moment this block has its data back after a piston move until
+     * MachineLanding has had it look at its input (the end of that tick). While true the block
+     * ignores neighbour changes: the blocks moved with it are set down one by one, so a neighbour
+     * may be missing for a moment. Checked in one place, AbstractMachineBlock.neighborChanged.
+     * (A Storage also sets it for the tick after it is placed by hand.) Not saved.
      */
     private boolean pistonSettling = false;
 
@@ -339,8 +345,28 @@ public class MachineFrameBlockEntity extends BlockEntity
 
     /** Game time this block landed from a piston move already outputting (not saved). */
     private long cameBackOnAt = Long.MIN_VALUE;
+    /** Game time this block last landed from a piston move (its data restored); not saved. */
+    private long landedAt = Long.MIN_VALUE;
+
+    /**
+     * True within {@code ticks} ticks after this block landed from a piston move. The rest of its
+     * moving group lands around it in that time (farthest from the piston first), and a steady source
+     * landing next to it is not a new signal.
+     */
+    public boolean landedWithin(int ticks) {
+        return level != null && landedAt != Long.MIN_VALUE && level.getGameTime() - landedAt <= ticks;
+    }
 
     /** Whether this block landed from a piston move in the last 2 ticks, outputting as it was before. */
+    /**
+     * True for the moment between a piston setting this block down and handing back its saved data
+     * (vanilla places the block, which updates its neighbours, before the mod restores the data).
+     */
+    public boolean isLanding() {
+        return level instanceof ServerLevel && com.ideomancer.ideomod.block.movement.MovingBlockEntityData.isLanding(
+                level.dimension().location().toString(), worldPosition);
+    }
+
     public boolean cameBackOn() {
         return this.level != null && this.cameBackOnAt != Long.MIN_VALUE && this.level.getGameTime() - this.cameBackOnAt <= 2;
     }
@@ -382,6 +408,28 @@ public class MachineFrameBlockEntity extends BlockEntity
     /**
      * Get the configured timer duration in game ticks.
      */
+    public static final int MAX_COUNTER_TARGET = 256;
+
+    public int getCounterTarget() {
+        return this.counterTarget;
+    }
+
+    /** Set N (1-256). The count so far is kept, but never left at or above N. */
+    public void setCounterTarget(int target) {
+        this.counterTarget = Math.max(1, Math.min(MAX_COUNTER_TARGET, target));
+        if (this.counterCount >= this.counterTarget) this.counterCount = 0;
+        this.setChanged();
+    }
+
+    public int getCounterCount() {
+        return this.counterCount;
+    }
+
+    public void setCounterCount(int count) {
+        this.counterCount = Math.max(0, count);
+        this.setChanged();
+    }
+
     public int getTimerDuration() {
         return this.timerDuration;
     }
@@ -462,18 +510,12 @@ public class MachineFrameBlockEntity extends BlockEntity
     // PISTON SETTLEMENT
     // ========================================================================
 
-    /**
-     * Whether this block entity is in the 1-tick piston settlement window.
-     * Edge-triggered machines should suppress neighborChanged while true.
-     */
+    /** Whether this block is still settling after a piston move (see MachineLanding). */
     public boolean isPistonSettling() {
         return this.pistonSettling;
     }
 
-    /**
-     * Set the piston settling flag. Called by onPlace(movedByPiston=true)
-     * to begin the settlement window, and by the scheduled tick to end it.
-     */
+    /** Set by MachineLanding when the block lands and cleared by it when the whole group is down. */
     public void setPistonSettling(boolean settling) {
         this.pistonSettling = settling;
     }
@@ -522,6 +564,7 @@ public class MachineFrameBlockEntity extends BlockEntity
     protected void saveAdditional(CompoundTag tag) {
         super.saveAdditional(tag);
         ContainerHelper.saveAllItems(tag, this.items, true);
+        if (this.pendingEdge != null) tag.putInt(TAG_PENDING_EDGE, this.pendingEdge.get3DDataValue());
         if (this.inputFace != null) {
             tag.putInt(TAG_INPUT_FACE, this.inputFace.get3DDataValue());
         }
@@ -536,6 +579,12 @@ public class MachineFrameBlockEntity extends BlockEntity
         }
         if (this.timerDuration != 20) {
             tag.putInt(TAG_TIMER_DURATION, this.timerDuration);
+        }
+        if (this.counterTarget != 4) {
+            tag.putInt(TAG_COUNTER_TARGET, this.counterTarget);
+        }
+        if (this.counterCount != 0) {
+            tag.putInt(TAG_COUNTER_COUNT, this.counterCount);
         }
         if (this.timerTicksRemaining > 0) {
             tag.putInt(TAG_TIMER_TICKS_REMAINING, this.timerTicksRemaining);
@@ -556,6 +605,7 @@ public class MachineFrameBlockEntity extends BlockEntity
         super.load(tag);
         this.items = NonNullList.withSize(1, ItemStack.EMPTY);
         ContainerHelper.loadAllItems(tag, this.items);
+        this.pendingEdge = tag.contains(TAG_PENDING_EDGE) ? Direction.from3DDataValue(tag.getInt(TAG_PENDING_EDGE)) : null;
         rememberSpec();
         if (tag.contains(TAG_INPUT_FACE)) {
             this.inputFace = Direction.from3DDataValue(tag.getInt(TAG_INPUT_FACE));
@@ -579,6 +629,9 @@ public class MachineFrameBlockEntity extends BlockEntity
         } else {
             this.timerDuration = 20;
         }
+        this.counterTarget = tag.contains(TAG_COUNTER_TARGET)
+                ? Math.max(1, Math.min(MAX_COUNTER_TARGET, tag.getInt(TAG_COUNTER_TARGET))) : 4;
+        this.counterCount = Math.max(0, tag.getInt(TAG_COUNTER_COUNT));
         if (tag.contains(TAG_TIMER_TICKS_REMAINING)) {
             this.timerTicksRemaining = Math.max(0, tag.getInt(TAG_TIMER_TICKS_REMAINING));
         } else {
@@ -620,17 +673,48 @@ public class MachineFrameBlockEntity extends BlockEntity
         int oldStrength = this.transmitterSignalStrength;
         CompoundTag tag = pkt.getTag();
         if (tag != null) {
-            load(tag);
+            this.readingClientUpdate = true;
+            try {
+                load(tag);
+            } finally {
+                this.readingClientUpdate = false;
+            }
         }
         if (level != null && level.isClientSide() && this.transmitterSignalStrength != oldStrength) {
             requestModelDataUpdate();
         }
     }
 
+    /**
+     * True while load is reading what the server sends every client near the block
+     * (getUpdateTag) rather than a save. That update leaves out the items only the open GUI shows
+     * (a Storage's nine slots, a pipe's item in transit, an Engine's fuel), and the GUI fills them
+     * in on its own, so a subclass reading it must leave those as they are, not empty them.
+     */
+    protected boolean readingClientUpdate = false;
+
+    /** The update a client gets with the chunk: read like the one in onDataPacket. */
+    @Override
+    public void handleUpdateTag(CompoundTag tag) {
+        this.readingClientUpdate = true;
+        try {
+            super.handleUpdateTag(tag);
+        } finally {
+            this.readingClientUpdate = false;
+        }
+    }
+
+    /**
+     * What every client near the block is sent. Clients use the settings below (a Transmitter's
+     * strength tints it) and the slot's item (which says what the block is; a Fluid Pipe reads its
+     * fluid from the bucket); an old world's nested slot item goes as the bare item. Nothing else
+     * a machine holds is sent: see readingClientUpdate.
+     */
     @Override
     public CompoundTag getUpdateTag() {
         CompoundTag tag = super.getUpdateTag();
-        ContainerHelper.saveAllItems(tag, this.items, true);
+        ContainerHelper.saveAllItems(tag, NonNullList.of(ItemStack.EMPTY,
+                com.ideomancer.ideomod.util.ContainerNesting.forClients(this.items.get(0))), true);
         if (this.inputFace != null) {
             tag.putInt(TAG_INPUT_FACE, this.inputFace.get3DDataValue());
         }
@@ -645,6 +729,12 @@ public class MachineFrameBlockEntity extends BlockEntity
         }
         if (this.timerDuration != 20) {
             tag.putInt(TAG_TIMER_DURATION, this.timerDuration);
+        }
+        if (this.counterTarget != 4) {
+            tag.putInt(TAG_COUNTER_TARGET, this.counterTarget);
+        }
+        if (this.counterCount != 0) {
+            tag.putInt(TAG_COUNTER_COUNT, this.counterCount);
         }
         if (this.timerTicksRemaining > 0) {
             tag.putInt(TAG_TIMER_TICKS_REMAINING, this.timerTicksRemaining);
@@ -689,6 +779,12 @@ public class MachineFrameBlockEntity extends BlockEntity
         if (this.timerDuration != 20) {
             tag.putInt(TAG_TIMER_DURATION, this.timerDuration);
         }
+        if (this.counterTarget != 4) {
+            tag.putInt(TAG_COUNTER_TARGET, this.counterTarget);
+        }
+        if (this.counterCount != 0) {
+            tag.putInt(TAG_COUNTER_COUNT, this.counterCount);
+        }
         if (this.timerTicksRemaining > 0) {
             tag.putInt(TAG_TIMER_TICKS_REMAINING, this.timerTicksRemaining);
         }
@@ -700,6 +796,9 @@ public class MachineFrameBlockEntity extends BlockEntity
         }
         if (this.pendingEdge != null) {
             tag.putInt(TAG_PENDING_EDGE, this.pendingEdge.get3DDataValue());  // a flip waiting across the move
+        }
+        if (this.getBlockState().getBlock() instanceof MachineTrackBlock) {
+            tag.putInt(TAG_TRACK_INPUTS, this.trackInputs);  // the sides lit before the move
         }
         // Save the POWERED blockstate so it survives piston movement.
         // Critical for the Toggle (a latch), but saved generically for all
@@ -745,6 +844,9 @@ public class MachineFrameBlockEntity extends BlockEntity
         } else {
             this.timerDuration = 20;
         }
+        this.counterTarget = tag.contains(TAG_COUNTER_TARGET)
+                ? Math.max(1, Math.min(MAX_COUNTER_TARGET, tag.getInt(TAG_COUNTER_TARGET))) : 4;
+        this.counterCount = Math.max(0, tag.getInt(TAG_COUNTER_COUNT));
         if (tag.contains(TAG_TIMER_TICKS_REMAINING)) {
             this.timerTicksRemaining = Math.max(0, tag.getInt(TAG_TIMER_TICKS_REMAINING));
         } else {
@@ -760,6 +862,7 @@ public class MachineFrameBlockEntity extends BlockEntity
         } else {
             this.transmitterSignalStrength = 0;
         }
+        if (tag.contains(TAG_TRACK_INPUTS)) this.trackInputs = tag.getInt(TAG_TRACK_INPUTS);  // a Track's lit sides
         this.movementPowered = tag.getBoolean(TAG_MOVEMENT_POWERED);
         this.movementPendingTick = tag.getBoolean(TAG_MOVEMENT_PENDING_TICK);
         this.setChanged();
@@ -768,6 +871,7 @@ public class MachineFrameBlockEntity extends BlockEntity
     @Override
     public void onMovementRestored(Level level, BlockPos pos) {
         if (this.movementPowered) this.cameBackOnAt = level.getGameTime();
+        this.landedAt = level.getGameTime();
         // Scheduled ticks are lost during piston movement. If the block at
         // this position is a redstone machine that uses tick-based processing
         // (Repeater, Transformer, Toggle, Timer, Pulser), schedule a tick so
@@ -776,9 +880,14 @@ public class MachineFrameBlockEntity extends BlockEntity
             BlockState state = level.getBlockState(pos);
             Block block = state.getBlock();
             if (block instanceof AbstractMachineBlock) {
+                // Its data is back. Once everything moved with it is down too, MachineLanding has it
+                // look at its redstone input: the one landing step every machine block shares. Until
+                // then it ignores neighbour changes (marked first: the updates below come back to it).
+                MachineLanding.landed(level, pos, this);
+
                 boolean skipTick = false;
 
-                // FIX 2026-03-31c: Restore POWERED blockstate for ALL machine
+                // Restore POWERED blockstate for ALL machine
                 // blocks that have it, not just Toggle. Vanilla preserves the
                 // original blockstate through movedState, but neighbor updates
                 // from piston head removal (which fires before vanilla captures
@@ -797,7 +906,9 @@ public class MachineFrameBlockEntity extends BlockEntity
                     if (!restoredState.equals(state)) {
                         level.setBlock(pos, restoredState, 2); // UPDATE_CLIENTS only
                     }
-                    skipTick = true; // latch holds — no re-evaluation needed
+                    // The latch holds: tick() on a powered Toggle means "flip off", so it gets one
+                    // only if a flip was waiting when it was moved.
+                    skipTick = !this.movementPendingTick;
 
                 } else if (this.movementPowered) {
                     // Non-toggle machine blocks with POWERED property:
@@ -822,7 +933,7 @@ public class MachineFrameBlockEntity extends BlockEntity
                 this.movementPowered = false; // consumed
                 this.movementPendingTick = false;
 
-                // FIX 2026-10-22 (Known Issue #6, pulse jump): only blocks that
+                // only blocks that
                 // were mid-countdown (POWERED) or had a tick waiting when they
                 // were moved get one now. Idle blocks used to get a tick too;
                 // tick() turns an unpowered block on whenever its input is lit,
@@ -841,13 +952,22 @@ public class MachineFrameBlockEntity extends BlockEntity
                 }
 
                 if (!skipTick && !serverLevel.getBlockTicks().willTickThisTick(pos, block)) {
-                    // FIX 2026-03-31d: Stagger tick delays to preserve pulse cascades.
+                    // Stagger tick delays to preserve pulse cascades.
                     // POWERED blocks (mid-countdown) get delay 2 so that UNPOWERED
                     // neighbors can process first at delay 1 and detect the signal
                     // before the sender's countdown expires.  Without this stagger,
                     // both fire at delay 1 and tick ordering is non-deterministic —
                     // the sender can expire before the receiver sees the signal.
                     serverLevel.scheduleTick(pos, block, currentlyPowered ? 2 : 1);
+                }
+
+                // It landed while its neighbours were told it was silent (its data was not back yet):
+                // a block that is on tells them again, or a lamp, dust or piston beside it stays off.
+                if (((AbstractMachineBlock) block).getRedstoneOutput(level.getBlockState(pos)) > 0) {
+                    level.updateNeighborsAt(pos, block);
+                    for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.values()) {
+                        level.updateNeighborsAt(pos.relative(dir), block);
+                    }
                 }
             }
         }
@@ -985,6 +1105,9 @@ public class MachineFrameBlockEntity extends BlockEntity
         this.timerDuration = (defaultIdx >= 0 && defaultIdx < durations.length)
                 ? durations[defaultIdx] : 20;
         this.timerTicksRemaining = 0;
+        // Reset counter
+        this.counterTarget = 4;
+        this.counterCount = 0;
         // Reset pulser countdown
         this.pulserTicksRemaining = 0;
         // Reset transmitter signal strength
@@ -1025,9 +1148,24 @@ public class MachineFrameBlockEntity extends BlockEntity
     @Override
     public int[] getSlotsForFace(net.minecraft.core.Direction side) { return SLOTS; }
 
+    /**
+     * What may be put in, by any way of putting things in (the GUI's slots, hoppers, pipes, other
+     * mods' item handlers all ask this). The machine slot's item travels inside the block's own
+     * item, so it takes nothing that holds items or can; the other slots (a Storage's nine, a
+     * pipe's item in transit, an Engine's fuel) refuse only an old world's nested items of ours.
+     * See ContainerNesting. setItem itself never refuses: loading a save and the mod's own code
+     * go through it, and an old world's nested item must stay where it is.
+     */
+    @Override
+    public boolean canPlaceItem(int slot, ItemStack stack) {
+        return slot == 0
+                ? com.ideomancer.ideomod.util.ContainerNesting.fitsMachineSlot(stack)
+                : com.ideomancer.ideomod.util.ContainerNesting.fitsInventory(stack);
+    }
+
     @Override
     public boolean canPlaceItemThroughFace(int slot, ItemStack stack, @Nullable net.minecraft.core.Direction direction) {
-        return true;
+        return canPlaceItem(slot, stack);
     }
 
     @Override

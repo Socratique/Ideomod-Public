@@ -57,8 +57,8 @@ public class MachineEngineBlock extends AbstractMachineBlock {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MachineEngineBlock.class);
 
-    public static final BooleanProperty LIT = BooleanProperty.create("lit");
-    public static final BooleanProperty POWERED = BooleanProperty.create("powered");
+    public static final BooleanProperty LIT = net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
+    public static final BooleanProperty POWERED = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
 
     /**
      * Suppresses both isSignalSource and getDirectSignal during our own scan.
@@ -66,7 +66,7 @@ public class MachineEngineBlock extends AbstractMachineBlock {
      */
     /**
      * Position-based anti-feedback. See MachineRepeaterBlock for full Javadoc.
-     * FIX 2026-03-29: Changed from Boolean to BlockPos for same-type power through solid blocks.
+     * Changed from Boolean to BlockPos for same-type power through solid blocks.
      */
     static final ThreadLocal<BlockPos> shouldSignal = ThreadLocal.withInitial(() -> null);
 
@@ -163,7 +163,7 @@ public class MachineEngineBlock extends AbstractMachineBlock {
     // ==================== neighborChanged ====================
 
     @Override
-    public void neighborChanged(BlockState state, Level level, BlockPos pos,
+    protected void onNeighborChanged(BlockState state, Level level, BlockPos pos,
                                  Block sourceBlock, BlockPos sourcePos, boolean movedByPiston) {
         if (level.isClientSide()) return;
         if (pos.equals(updatingPos.get())) return;
@@ -171,10 +171,6 @@ public class MachineEngineBlock extends AbstractMachineBlock {
 
         BlockEntity be = level.getBlockEntity(pos);
         if (!(be instanceof MachineEngineBlockEntity engineBE)) return;
-
-        // Just set down by a piston: the rest of the moved group is still landing, so a missing
-        // input now is not a lost signal. The settling tick looks again (see tick()).
-        if (engineBE.isPistonSettling()) return;
 
         boolean currentlyPowered = state.getValue(POWERED);
 
@@ -268,7 +264,7 @@ public class MachineEngineBlock extends AbstractMachineBlock {
             try {
                 level.setBlock(pos, state.setValue(POWERED, true), 3);
 
-                // FIX 2026-03-29: Notify neighbors of adjacent blocks so power
+                // Notify neighbors of adjacent blocks so power
                 // propagates through solid blocks (like vanilla repeaters do).
                 for (Direction dir : Direction.values()) {
                     level.updateNeighborsAt(pos.relative(dir), this);
@@ -286,24 +282,17 @@ public class MachineEngineBlock extends AbstractMachineBlock {
 
     @Override
     public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        // Settling tick after a piston move: the whole group has landed, so look at the input again.
-        // Only a signal that is really gone stops the Engine and resets its count; otherwise it carries
-        // on from the count it had (saved with the move). Until 2026-11-18 the Engine dropped its input
-        // whenever a neighbour landed before the block feeding it, and restarted its count every move:
-        // on a machine that moves every few ticks it never fired.
-        if (level.getBlockEntity(pos) instanceof MachineEngineBlockEntity engineBE && engineBE.isPistonSettling()) {
-            engineBE.setPistonSettling(false);
-            neighborChanged(state, level, pos, this, pos, false);
-            state = level.getBlockState(pos);
-            if (!state.is(this)) return;
-        }
+        // (After a piston move MachineLanding has the Engine look at its input once the whole group is
+        // down. Only a signal that is really gone stops it and resets its count; otherwise it carries on
+        // from the count it had, saved with the move. Until 2026-11-18 it dropped its input whenever a
+        // neighbour landed before the block feeding it, and restarted its count every move.)
         // Scheduled tick: turn off POWERED after 2-game-tick (1 redstone tick) pulse
         if (state.getValue(POWERED)) {
             updatingPos.set(pos);
             try {
                 level.setBlock(pos, state.setValue(POWERED, false), 3);
 
-                // FIX 2026-03-29: Notify neighbors of adjacent blocks so power
+                // Notify neighbors of adjacent blocks so power
                 // propagates through solid blocks (like vanilla repeaters do).
                 for (Direction dir : Direction.values()) {
                     level.updateNeighborsAt(pos.relative(dir), this);
@@ -319,14 +308,10 @@ public class MachineEngineBlock extends AbstractMachineBlock {
     @Override
     public void onPlace(BlockState state, Level level, BlockPos pos,
                          BlockState oldState, boolean movedByPiston) {
-        // FIX 2026-03-31: Added !movedByPiston guard. During piston movement,
+        movedByPiston = placedByPiston(level, pos, movedByPiston);  // a snapped (0-tick) move too
+        // Added !movedByPiston guard. During piston movement,
         // block entity data is restored via IPistonMovable.loadMovementData.
         // Running the absorption scan would overwrite that restored state.
-        if (!oldState.is(state.getBlock()) && !level.isClientSide() && movedByPiston) {
-            // Set down by a piston: hold the restored input for a tick while the group lands.
-            if (level.getBlockEntity(pos) instanceof MachineEngineBlockEntity engineBE) engineBE.setPistonSettling(true);
-            level.scheduleTick(pos, this, 1, TickPriority.HIGH);
-        }
         if (!oldState.is(state.getBlock()) && !level.isClientSide() && !movedByPiston) {
             BlockEntity be = level.getBlockEntity(pos);
             if (be instanceof MachineEngineBlockEntity engineBE) {

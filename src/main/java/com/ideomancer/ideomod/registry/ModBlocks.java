@@ -66,7 +66,10 @@ public class ModBlocks {
                 if (be instanceof FramedBlockEntity fbe && fbe.hasInnerBlock()) {
                     return fbe.getInnerDefaultState().isRedstoneConductor(level, pos);
                 }
-                return true;
+                // Nothing inside: an empty frame, which passes no redstone (as Iron and Copper
+                // Frames do not). This said true until 2026-11-23, so an unfilled framed block
+                // carried power like stone (the Ideomancer noticed it in play).
+                return false;
             };
 
     // ========================================================================
@@ -216,6 +219,11 @@ public class ModBlocks {
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
                     .pushReaction(PushReaction.NORMAL)
+                    // Reads redstone (its look, switching frames off) but does not pass it on
+                    // (the Ideomancer's call): as glue on a machine, a powered Machine Base was
+                    // firing the blocks around it. The same holds for the other machine blocks
+                    // below that carry this line.
+                    .isRedstoneConductor((state, level, pos) -> false)
             ));
     
     public static final RegistryObject<Block> ODD_SLIME = BLOCKS.register("odd_slime",
@@ -244,6 +252,10 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.STONE)
+                    // Does not pass redstone power through itself, like a vanilla piston and like
+                    // Oddstone (the Ideomancer, 2026-11-23): an Engine or repeater feeding it used
+                    // to power whatever stood beside it as well.
+                    .isRedstoneConductor((state, level, pos) -> false)
             ));
 
     public static final RegistryObject<Block> ODDSTONE_ATTRACTOR = BLOCKS.register("oddstone_attractor",
@@ -252,6 +264,22 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.STONE)
+                    // Does not pass redstone power through itself, like a vanilla piston and like
+                    // Oddstone (the Ideomancer, 2026-11-23): an Engine or repeater feeding it used
+                    // to power whatever stood beside it as well.
+                    .isRedstoneConductor((state, level, pos) -> false)
+            ));
+
+    // Placer: places blocks from its 9 slots, the inverse of the Drill (Odd Family).
+    public static final RegistryObject<Block> PLACER = BLOCKS.register("placer",
+            () -> new com.ideomancer.ideomod.block.PlacerBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.COLOR_PURPLE)
+                    .strength(3.5f, 6.0f)
+                    .requiresCorrectToolForDrops()
+                    .sound(SoundType.STONE)
+                    // Doesn't pass redstone on (like glass): on a machine, a powered Placer
+                    // would otherwise flip the Grabbers holding it.
+                    .isRedstoneConductor((state, level, pos) -> false)
             ));
 
     // Machine Track: now an EntityBlock sharing MachineFrameBlockEntity.
@@ -271,6 +299,7 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .pushReaction(PushReaction.NORMAL)
             ));
 
@@ -290,6 +319,7 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .pushReaction(PushReaction.NORMAL)
             ));
 
@@ -299,6 +329,7 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .pushReaction(PushReaction.NORMAL)
                     .lightLevel(state -> state.getValue(MachineFluidPipeBlock.FLUID_TYPE) == com.ideomancer.ideomod.block.machine.FluidType.LAVA ? 10 : 0)
             ));
@@ -309,6 +340,7 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .pushReaction(PushReaction.NORMAL)
             ));
 
@@ -318,6 +350,7 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .pushReaction(PushReaction.NORMAL)
             ));
 
@@ -326,6 +359,7 @@ public class ModBlocks {
                     .mapColor(MapColor.METAL)
                     .strength(0.5f)
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .pushReaction(PushReaction.BLOCK)
                     .noLootTable()
                     .noOcclusion()
@@ -337,6 +371,7 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .pushReaction(PushReaction.NORMAL)
             ));
 
@@ -356,6 +391,7 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .pushReaction(PushReaction.NORMAL)
             ));
 
@@ -424,6 +460,17 @@ public class ModBlocks {
                     .pushReaction(PushReaction.NORMAL)
             ));
 
+    // Machine Counter: one pulse out every N pulses in (Note Block). Built on the Pulser.
+    public static final RegistryObject<Block> MACHINE_COUNTER = BLOCKS.register("machine_counter",
+            () -> new com.ideomancer.ideomod.block.machine.MachineCounterBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
+                    .strength(3.0f, 6.0f)
+                    .requiresCorrectToolForDrops()
+                    .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
+                    .pushReaction(PushReaction.NORMAL)
+            ));
+
     // Machine Pulser: fixed-duration pulse generator. Rising-edge triggered.
     // isRedstoneConductor=false so vanilla doesn't treat it as a solid conductor.
     public static final RegistryObject<Block> MACHINE_PULSER = BLOCKS.register("machine_pulser",
@@ -444,6 +491,7 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .noOcclusion()
                     .pushReaction(PushReaction.NORMAL)
             ));
@@ -456,6 +504,7 @@ public class ModBlocks {
                     .strength(3.0f, 6.0f)
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
+                    .isRedstoneConductor((state, level, pos) -> false)
                     .noOcclusion()
                     .pushReaction(PushReaction.NORMAL)
             ));
@@ -484,7 +533,7 @@ public class ModBlocks {
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.METAL)
                     .noOcclusion()
-                    // See-through like glass, so no redstone through it (2026-10-22)
+                    // See-through like glass, so no redstone through it
                     .isRedstoneConductor((state, level, pos) -> false)
             ));
 
@@ -495,7 +544,7 @@ public class ModBlocks {
                     .requiresCorrectToolForDrops()
                     .sound(SoundType.COPPER)
                     .noOcclusion()
-                    // See-through like glass, so no redstone through it (2026-10-22)
+                    // See-through like glass, so no redstone through it
                     .isRedstoneConductor((state, level, pos) -> false)
             ));
 

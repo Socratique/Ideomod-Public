@@ -52,6 +52,8 @@ public class MachineFluidPipeBlockEntity extends MachineFrameBlockEntity {
     // NBT tags
     private static final String TAG_FLUID_TYPE = "FluidType";
     private static final String TAG_COOLDOWN = "TransferCooldown";
+    /** Game time when a piston move picked this pipe up (movement data only). */
+    private static final String TAG_MOVE_STARTED = "MoveStarted";
     private static final String TAG_ROUND_ROBIN = "RoundRobinIndex";
     private static final String TAG_LAST_INPUT_FACE = "LastInputFace";
 
@@ -124,9 +126,11 @@ public class MachineFluidPipeBlockEntity extends MachineFrameBlockEntity {
     }
 
     /**
-     * The fluid is also read off the bucket in slot 0, so a pipe placed from a dropped full pipe
-     * (which carries only its slot item) or made by putting a water/lava bucket into a Machine
-     * Frame holds that fluid. setFluidType() keeps the two in step the other way.
+     * The fluid is also read off the bucket in slot 0, so a pipe made by putting a water/lava
+     * bucket into a Machine Frame holds that fluid, and so does one placed from a Fluid Pipe item
+     * that carries a full bucket (a broken full pipe dropped as one until 2026-11-26; since then
+     * it drops empty and leaves its fluid where it stood, see MachineFluidPipeBlock.onRemove).
+     * setFluidType() keeps the two in step the other way.
      */
     @Override
     public void setItemDirect(ItemStack stack) {
@@ -143,6 +147,20 @@ public class MachineFluidPipeBlockEntity extends MachineFrameBlockEntity {
             this.setChanged();
         }
         updateFluidState();
+    }
+
+    /**
+     * For a pipe that is being removed from the world: empties it and says what it held. The slot
+     * goes back to an empty bucket, and nothing is done to the block in the world (setFluidType
+     * would set the pipe's block again, in the middle of its own removal).
+     */
+    public FluidType takeFluidForRemoval() {
+        FluidType held = this.fluidType;
+        if (held != FluidType.EMPTY) {
+            this.fluidType = FluidType.EMPTY;
+            super.setItemDirect(new ItemStack(Items.BUCKET));
+        }
+        return held;
     }
 
     /** Check if this pipe currently holds a fluid (water or lava). */
@@ -261,7 +279,16 @@ public class MachineFluidPipeBlockEntity extends MachineFrameBlockEntity {
     @Override
     public void load(CompoundTag tag) {
         super.load(tag);
-        if (tag.contains(TAG_FLUID_TYPE)) {
+        // The bucket in the slot is the fluid. A dropped full pipe carries only its slot item, and
+        // placing it merges that item into a fresh (empty) pipe's own save, so the saved fluid type
+        // can say "empty" beside a water bucket: the bucket wins. (Found 2026-11-23 by the 1.21.1
+        // port's test, which places the drop the way a BlockItem does.)
+        ItemStack item = this.getSpecializationItem();
+        if (item.is(Items.WATER_BUCKET)) {
+            this.fluidType = FluidType.WATER;
+        } else if (item.is(Items.LAVA_BUCKET)) {
+            this.fluidType = FluidType.LAVA;
+        } else if (tag.contains(TAG_FLUID_TYPE)) {
             String typeName = tag.getString(TAG_FLUID_TYPE);
             try {
                 this.fluidType = FluidType.valueOf(typeName.toUpperCase());
@@ -269,10 +296,7 @@ public class MachineFluidPipeBlockEntity extends MachineFrameBlockEntity {
                 this.fluidType = FluidType.EMPTY;
             }
         } else {
-            // a dropped full pipe carries only its slot item: read the fluid off the bucket
-            ItemStack item = this.getSpecializationItem();
-            this.fluidType = item.is(Items.WATER_BUCKET) ? FluidType.WATER
-                    : item.is(Items.LAVA_BUCKET) ? FluidType.LAVA : FluidType.EMPTY;
+            this.fluidType = FluidType.EMPTY;
         }
         updateFluidState();
         this.transferCooldown = tag.getInt(TAG_COOLDOWN);
@@ -305,6 +329,7 @@ public class MachineFluidPipeBlockEntity extends MachineFrameBlockEntity {
         CompoundTag tag = super.saveMovementData();
         tag.putString(TAG_FLUID_TYPE, this.fluidType.getSerializedName());
         tag.putInt(TAG_COOLDOWN, this.transferCooldown);
+        if (this.level != null) tag.putLong(TAG_MOVE_STARTED, this.level.getGameTime());
         tag.putInt(TAG_ROUND_ROBIN, this.roundRobinIndex);
         if (this.lastInputFace != null) {
             tag.putInt(TAG_LAST_INPUT_FACE, this.lastInputFace.get3DDataValue());
@@ -325,11 +350,17 @@ public class MachineFluidPipeBlockEntity extends MachineFrameBlockEntity {
         } else {
             this.fluidType = FluidType.EMPTY;
         }
-        this.transferCooldown = tag.getInt(TAG_COOLDOWN);
-        // Ensure minimum cooldown after piston movement
-        if (this.transferCooldown < getConfigTransferCooldown()) {
-            this.transferCooldown = getConfigTransferCooldown();
+        // The wait before the next transfer keeps counting while the pipe is being moved, as the
+        // item pipe's does (see MachinePipeBlockEntity). Every landing used to restart the full
+        // wait, so a row of Fluid Pipes moved every few ticks never passed its fluid along.
+        // Nothing is transferred in the landing tick itself: a landed pipe first ticks on the next
+        // tick, when the whole group has landed.
+        int cooldown = tag.getInt(TAG_COOLDOWN);
+        if (tag.contains(TAG_MOVE_STARTED) && this.level != null) {
+            long inFlight = this.level.getGameTime() - tag.getLong(TAG_MOVE_STARTED);
+            if (inFlight > 0) cooldown -= (int) Math.min(inFlight, cooldown);
         }
+        this.transferCooldown = Math.max(cooldown, 0);
         this.roundRobinIndex = tag.getInt(TAG_ROUND_ROBIN);
         if (tag.contains(TAG_LAST_INPUT_FACE)) {
             this.lastInputFace = Direction.from3DDataValue(tag.getInt(TAG_LAST_INPUT_FACE));

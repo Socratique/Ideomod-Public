@@ -24,8 +24,6 @@ import java.util.Set;
  * - Machine Braces: push limit per brace, max braces, max push limit
  * - Pipes: item and fluid transfer cooldowns
  * - Portals: teleport cooldown, scatter distance range, scatter damage
- * - Judgement Effect: trigger chance, search radius, stare duration
- * - Furnace Array: max cluster dimensions
  * - Timer: duration presets, default selection index
  *
  * On first launch, the file is auto-generated with sensible defaults.
@@ -660,17 +658,15 @@ public class IdeomodConfig {
     }
 
     // ========================================================================
-    // SERVER -> CLIENT SYNC
+    // SERVER -> CLIENT SYNC (from Ideomod, 2026-10-25; brought into this mod 2026-11-16)
     // ========================================================================
     //
     // The server's settings are the ones that count. A client re-runs every piston
     // move itself to animate it (sympathetic links, push limit, Braces), and GUI
     // buttons send preset indexes the server looks up in its own lists, so a client
     // with different values sees blocks pop instead of slide, or sets the wrong
-    // time. The server sends its config to each player who joins (ConfigSync), the
-    // client uses it while connected, and goes back to its own file on leaving.
-    // Found 2026-10-25: a client still on an old file (sympathetic radius 5) joined
-    // a server on 12, and Oddstone linked from 6-12 blocks away popped.
+    // time. The server sends its config to each player who joins (ConfigSyncPacket),
+    // the client uses it while connected, and goes back to its own file on leaving.
 
     /** True while this client is using the values a server sent. */
     private static volatile boolean usingServerConfig = false;
@@ -849,6 +845,7 @@ public class IdeomodConfig {
     }
 
     private static float clampFloat(float value, float min, float max) {
+        if (!Float.isFinite(value)) return value > 0 ? max : min;   // NaN or -Infinity: min; +Infinity: max
         return Math.max(min, Math.min(max, value));
     }
 

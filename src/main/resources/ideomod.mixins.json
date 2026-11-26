@@ -13,6 +13,9 @@
     "LivingEntityAccessor",
     "LevelSignalMixin",
     "RedStoneWireBlockMixin",
+    "ShulkerBoxBlockEntityMixin",
+    "ShulkerBoxSlotMixin",
+    "BundleItemMixin",
     "client.PistonBaseBlockClientMixin"
   ],
   "client": [

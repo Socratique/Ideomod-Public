@@ -6,6 +6,7 @@ import com.ideomancer.ideomod.config.IdeomodConfig;
 import com.ideomancer.ideomod.network.EnginePulseIntervalPacket;
 import com.ideomancer.ideomod.network.ModNetworking;
 import com.ideomancer.ideomod.network.RepeaterDelayPacket;
+import com.ideomancer.ideomod.network.CounterTargetPacket;
 import com.ideomancer.ideomod.network.TimerDurationPacket;
 import com.ideomancer.ideomod.network.TransformerLevelPacket;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -186,6 +187,10 @@ public class MachineFrameScreen extends AbstractContainerScreen<MachineFrameMenu
             renderEngineControls(g, x, y);
         }
 
+        if (this.menu.isCounter()) {
+            renderCounterControls(g, x, y, mouseX, mouseY);
+        }
+
         // 4. Player inventory section
         int invY = y + BORDER_H + contentH;
         g.blit(GUI_SHEET, x, invY, INV_U, INV_V, GUI_WIDTH, INV_H, TEX, TEX);
@@ -300,6 +305,32 @@ public class MachineFrameScreen extends AbstractContainerScreen<MachineFrameMenu
         }
     }
 
+    // Counter: "Count to: N", then -10 -1 +1 +10, then "Counted: c of N"
+    private static final int[] COUNTER_STEPS = {-10, -1, 1, 10};
+    private static final int COUNTER_BTN_W = 26, COUNTER_BTN_H = 16, COUNTER_BTN_GAP = 4;
+    private static final int COUNTER_LABEL_Y = 40, COUNTER_ROW_Y = 52, COUNTER_COUNT_Y = 74;
+
+    private int counterButtonX(int guiX, int i) {
+        int rowW = COUNTER_STEPS.length * COUNTER_BTN_W + (COUNTER_STEPS.length - 1) * COUNTER_BTN_GAP;
+        return guiX + (GUI_WIDTH - rowW) / 2 + i * (COUNTER_BTN_W + COUNTER_BTN_GAP);
+    }
+
+    private void renderCounterControls(GuiGraphics g, int guiX, int guiY, int mouseX, int mouseY) {
+        int target = this.menu.getCounterTarget();
+        String label = "Count to: " + target;
+        g.drawString(this.font, label, guiX + (GUI_WIDTH - this.font.width(label)) / 2, guiY + COUNTER_LABEL_Y, LABEL_COLOR, false);
+        for (int i = 0; i < COUNTER_STEPS.length; i++) {
+            int bx = counterButtonX(guiX, i), by = guiY + COUNTER_ROW_Y;
+            boolean hover = mouseX >= bx && mouseX < bx + COUNTER_BTN_W && mouseY >= by && mouseY < by + COUNTER_BTN_H;
+            g.fill(bx, by, bx + COUNTER_BTN_W, by + COUNTER_BTN_H, 0xFF373737);
+            g.fill(bx + 1, by + 1, bx + COUNTER_BTN_W - 1, by + COUNTER_BTN_H - 1, hover ? 0xFFA0A0A0 : 0xFF8B8B8B);
+            String text = (COUNTER_STEPS[i] > 0 ? "+" : "") + COUNTER_STEPS[i];
+            g.drawString(this.font, text, bx + (COUNTER_BTN_W - this.font.width(text)) / 2, by + 4, 0xFFFFFF, false);
+        }
+        String counted = "Counted: " + this.menu.getCounterCount() + " of " + target;
+        g.drawString(this.font, counted, guiX + (GUI_WIDTH - this.font.width(counted)) / 2, guiY + COUNTER_COUNT_Y, LABEL_COLOR, false);
+    }
+
     /**
      * Renders a single numbered button from the spritesheet (1-128).
      */
@@ -399,6 +430,17 @@ public class MachineFrameScreen extends AbstractContainerScreen<MachineFrameMenu
                             && mouseY >= btnY && mouseY < btnY + BUTTON_SIZE) {
                         ModNetworking.CHANNEL.sendToServer(
                                 new EnginePulseIntervalPacket(this.menu.getBlockPos(), i));
+                        return true;
+                    }
+                }
+            }
+
+            if (this.menu.isCounter()) {
+                for (int i = 0; i < COUNTER_STEPS.length; i++) {
+                    int bx = counterButtonX(guiX, i), by = guiY + COUNTER_ROW_Y;
+                    if (mouseX >= bx && mouseX < bx + COUNTER_BTN_W && mouseY >= by && mouseY < by + COUNTER_BTN_H) {
+                        int target = Math.max(1, Math.min(256, this.menu.getCounterTarget() + COUNTER_STEPS[i]));
+                        ModNetworking.CHANNEL.sendToServer(new CounterTargetPacket(this.menu.getBlockPos(), target));
                         return true;
                     }
                 }
