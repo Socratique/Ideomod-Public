@@ -51,12 +51,15 @@ public final class GameTestWorld {
             if (Files.exists(file)) {
                 try (InputStream in = Files.newInputStream(file)) { properties.load(in); }
             }
-            boolean changed = set(properties, "level-type", "minecraft:flat");
-            changed |= set(properties, "generator-settings", FLAT);
-            changed |= set(properties, "generate-structures", "false");
+            // -Dideomod.gametest.naturalWorld=true: the world as it used to be (natural terrain, a new
+            // seed every run), to see again what it did to the tests.
+            boolean natural = Boolean.getBoolean("ideomod.gametest.naturalWorld");
+            boolean changed = set(properties, "level-type", natural ? "minecraft:normal" : "minecraft:flat");
+            changed |= set(properties, "generator-settings", natural ? "{}" : FLAT);
+            changed |= set(properties, "generate-structures", natural ? "true" : "false");
             if (!changed) return;
             try (OutputStream out = Files.newOutputStream(file)) { properties.store(out, "Minecraft server properties"); }
-            LOGGER.info("Game test server: world set to an empty flat world in {}", file.toAbsolutePath());
+            LOGGER.info("Game test server: world set to {} in {}", natural ? "natural terrain" : "an empty flat world", file.toAbsolutePath());
         } catch (Exception e) {
             LOGGER.warn("Game test server: could not set the world type in {}; the tests will run under natural terrain", file.toAbsolutePath(), e);
         }

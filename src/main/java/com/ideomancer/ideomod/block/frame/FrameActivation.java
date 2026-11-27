@@ -321,6 +321,16 @@ public class FrameActivation {
         Ideomod.LOGGER.debug("Frame recalculate at {}: network={}, sources={}, powered={}",
                 changePos, network.size(), machineSources.size(),
                 machineSources.stream().filter(p -> level.getBestNeighborSignal(p) > 0).count());
+        if (com.ideomancer.ideomod.block.machine.MachineTransmitterBlock.TRACE) {
+            StringBuilder powered = new StringBuilder();
+            for (BlockPos p : machineSources) {
+                int signal = level.getBestNeighborSignal(p);
+                if (signal > 0) powered.append(" (").append(p.toShortString()).append(") ")
+                        .append(level.getBlockState(p).getBlock()).append('=').append(signal).append(';');
+            }
+            Ideomod.LOGGER.info("[TX-TRACE] tick {} frame recalculation at {} counted as powered:{}",
+                    level.getGameTime(), changePos.toShortString(), powered.length() == 0 ? " none" : powered);
+        }
     }
 
     // ========================================================================

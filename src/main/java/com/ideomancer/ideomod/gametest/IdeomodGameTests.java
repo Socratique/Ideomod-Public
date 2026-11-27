@@ -4973,7 +4973,10 @@ helper.runAfterDelay(60, () -> {
             // Someone goes there: the chunks stay loaded, as they do round a player.
             for (var w : waiting.values()) {
                 level.setChunkForced(w.x() >> 4, w.z() >> 4, true);
-                level.getChunk(w.x() >> 4, w.z() >> 4);
+                // The land round it too, made here and now. Chunks are otherwise made on other threads in their
+                // own time, while the test server runs its ticks as fast as it can: on a busy machine the
+                // 1200 ticks below were over before the chunk's entities were running (seen 2026-11-26).
+                for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) level.getChunk((w.x() >> 4) + dx, (w.z() >> 4) + dz);
             }
         });
         int[] tick = {0};

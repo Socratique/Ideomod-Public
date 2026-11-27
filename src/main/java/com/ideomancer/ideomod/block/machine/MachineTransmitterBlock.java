@@ -69,6 +69,60 @@ public class MachineTransmitterBlock extends AbstractMachineBlock {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MachineTransmitterBlock.class);
 
+    /**
+     * Tracing, off unless the game is started with -Dideomod.transmitter.trace=true. Logs ("[TX-TRACE]")
+     * every time a Transmitter reads its outside signal, with what each of its six neighbours gave
+     * it and who asked; every signal a receiving Transmitter gives out; and (in FrameActivation) the
+     * machine blocks each frame recalculation counted as powered. Written to find how a receiver's
+     * output got back to its source in the wireless circuit tests (2026-11-26: through a block of
+     * gravel that had fallen into the gap between them).
+     */
+    public static final boolean TRACE = Boolean.getBoolean("ideomod.transmitter.trace");
+
+    private static String traceCallers() {
+        StackTraceElement[] st = Thread.currentThread().getStackTrace();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 3; i < st.length && i < 11; i++) {
+            String cls = st[i].getClassName();
+            sb.append(i > 3 ? " < " : "").append(cls.substring(cls.lastIndexOf('.') + 1)).append('.').append(st[i].getMethodName());
+        }
+        return sb.toString();
+    }
+
+    private static int traceOutput(BlockGetter level, BlockPos pos, Direction direction, int value, String kind) {
+        if (TRACE && value > 0 && level instanceof Level l && !l.isClientSide()) {
+            LOGGER.info("[TX-TRACE] tick {} receiver at {} answers {} toward {} = {}; asked by {}",
+                    l.getGameTime(), pos.toShortString(), kind, direction.getOpposite(), value, traceCallers());
+        }
+        return value;
+    }
+
+    private static void traceRead(Level level, BlockPos pos, int best) {
+        StringBuilder sb = new StringBuilder();
+        for (Direction d : Direction.values()) {
+            BlockPos n = pos.relative(d);
+            BlockState ns = level.getBlockState(n);
+            boolean conductor = ns.isRedstoneConductor(level, n);
+            sb.append("\n    ").append(d).append(" (").append(n.toShortString()).append(") ").append(ns)
+                    .append(": gives ").append(level.getSignal(n, d))
+                    .append(", its own signal ").append(ns.getSignal(level, n, d))
+                    .append(", its own direct signal ").append(ns.getDirectSignal(level, n, d))
+                    .append(", conductor ").append(conductor);
+            if (conductor) {
+                for (Direction d2 : Direction.values()) {
+                    BlockPos nn = n.relative(d2);
+                    BlockState nns = level.getBlockState(nn);
+                    int direct = nns.getDirectSignal(level, nn, d2);
+                    if (direct > 0) sb.append("\n        strongly powered with ").append(direct).append(" from ").append(d2)
+                            .append(" (").append(nn.toShortString()).append(") ").append(nns);
+                }
+            }
+        }
+        LOGGER.info("[TX-TRACE] tick {} transmitter at {} {} reads its outside signal = {} (self-read guard on {}){}\n    asked by {}",
+                level.getGameTime(), pos.toShortString(), level.getBlockState(pos), best,
+                shouldSignal.get() == null ? "nothing" : shouldSignal.get().toShortString(), sb, traceCallers());
+    }
+
     /** Whether this transmitter is active (either source or receiver). */
     public static final BooleanProperty POWERED = net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
 
@@ -137,7 +191,7 @@ public class MachineTransmitterBlock extends AbstractMachineBlock {
 
         BlockEntity be = level.getBlockEntity(pos);
         if (be instanceof MachineFrameBlockEntity machineBE) {
-            return machineBE.getTransmitterSignalStrength();
+            return traceOutput(level, pos, direction, machineBE.getTransmitterSignalStrength(), "signal");
         }
         return 0;
     }
@@ -150,7 +204,7 @@ public class MachineTransmitterBlock extends AbstractMachineBlock {
 
         BlockEntity be = level.getBlockEntity(pos);
         if (be instanceof MachineFrameBlockEntity machineBE) {
-            return machineBE.getTransmitterSignalStrength();
+            return traceOutput(level, pos, direction, machineBE.getTransmitterSignalStrength(), "direct signal");
         }
         return 0;
     }
@@ -164,7 +218,9 @@ public class MachineTransmitterBlock extends AbstractMachineBlock {
     private int getExternalSignalStrength(Level level, BlockPos pos) {
         shouldSignal.set(pos);
         try {
-            return level.getBestNeighborSignal(pos);
+            int best = level.getBestNeighborSignal(pos);
+            if (TRACE) traceRead(level, pos, best);
+            return best;
         } finally {
             shouldSignal.set(null);
         }
