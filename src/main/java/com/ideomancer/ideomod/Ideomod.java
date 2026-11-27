@@ -52,6 +52,8 @@ public class Ideomod {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public Ideomod() {
+        // The game test server only: an empty flat world to test in (before server.properties is read)
+        com.ideomancer.ideomod.gametest.GameTestWorld.prepare();
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
         MachineModCompat.register(modEventBus);
 

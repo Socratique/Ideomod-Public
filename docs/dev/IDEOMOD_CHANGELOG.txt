@@ -1,5 +1,23 @@
 # Ideomod Changelog
 
+## [2026-11-26] The Continents world type is withdrawn from the public build
+
+The Continents world type (ideomod:continents, added here on 2026-11-15) has been withdrawn from
+Ideomod-Public. The Ideomancer's decision: Continents is private only. It should not have been published
+here. Removed from this repository: its worldgen files (density functions, noises, noise settings, world
+preset), its line in the world preset tag, its name in the language file, and its descriptions in the
+README and the design document.
+
+Worlds made with the Continents world type will not open correctly without it. A build from this
+repository no longer knows that world type, so such a world fails to load or loads with the wrong
+terrain generator. Do not open a Continents world with this build if you want to keep it. Worlds made
+with the Default world type and the other world types are not affected.
+
+Also brought from the trunk by the same generation, all in the game tests and one mixin:
+- Game tests run in an empty flat world, so that gravel from a cave ceiling cannot fall into them.
+- A Drill in the middle of a cut holds the machine it is on.
+- Four-way tests for the machine blocks that move things.
+
 ## [2026-11-26] The public source now comes from the trunk by generation
 
 Ideomod-Public is the portions of Ideomod the Ideomancer accepts for public view. Until today its src/

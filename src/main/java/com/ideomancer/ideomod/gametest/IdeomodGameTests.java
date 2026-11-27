@@ -2873,7 +2873,7 @@ helper.runAfterDelay(60, () -> {
             boolean all = true;
             for (Part p : parts) {
                 BlockState s = h.getBlockState(new BlockPos(p.x() + off, 2, 2));
-                if (!(s.getBlock() instanceof com.ideomancer.ideomod.block.machine.AbstractMachineBlock) || outputOf(s) == null) { all = false; break; }
+                if (!(s.getBlock() instanceof com.ideomancer.ideomod.block.machine.AbstractMachineBlock)) { all = false; break; }
             }
             if (all) return off;
         }
@@ -2902,12 +2902,27 @@ helper.runAfterDelay(60, () -> {
      */
     private static void runCircuit(GameTestHelper h, Part[] parts, int frameTo, int halfPeriod, boolean instant,
                                    java.util.function.BiFunction<java.util.List<Integer[]>, int[], String> check) {
+        runCircuit(h, parts, frameTo, halfPeriod, instant, new int[]{OBSERVE, MOVE_TICKS, AFTER}, null, null, check);
+    }
+
+    /**
+     * The same with its own timetable and surroundings, for machines that do something to the world
+     * round them (the four-way tests further down). times: ticks standing still (after SETTLE), ticks
+     * of piston driving (a whole number of piston cycles), ticks afterwards. scenery is built with
+     * the circuit; eachTick is called every tick with the tick number and where the strip is (0 at
+     * rest, 1 pushed out, -1 in between). With scenery, the whole plot is cleared at the end.
+     */
+    private static void runCircuit(GameTestHelper h, Part[] parts, int frameTo, int halfPeriod, boolean instant, int[] times,
+                                   Runnable scenery, java.util.function.BiConsumer<Integer, Integer> eachTick,
+                                   java.util.function.BiFunction<java.util.List<Integer[]>, int[], String> check) {
+        final int OBSERVE = times[0], MOVE_TICKS = times[1], AFTER = times[2];
         boolean moving = halfPeriod > 0;
         for (int x = 1; x <= frameTo; x++) h.setBlock(x, 1, 2, ModBlocks.IRON_FRAME.get());
         for (Part p : parts) {
             h.setBlock(p.x(), 2, 2, ModBlocks.MACHINE_BLOCK.get());
             ((MachineFrameBlockEntity) h.getBlockEntity(new BlockPos(p.x(), 2, 2))).setItem(0, new ItemStack(p.item()));
         }
+        if (scenery != null) scenery.run();
         h.runAfterDelay(2, () -> { for (Part p : parts) p.setup().accept(h.getBlockEntity(new BlockPos(p.x(), 2, 2))); });
         h.runAfterDelay(5, () -> h.setBlock(0, 2, 2, Blocks.REDSTONE_BLOCK));   // latch the first Toggle on
         h.runAfterDelay(7, () -> h.setBlock(0, 2, 2, Blocks.AIR));
@@ -2932,6 +2947,7 @@ helper.runAfterDelay(60, () -> {
             } else if (moving && t == moveTo) {
                 h.setBlock(0, 0, 2, Blocks.STONE);
             }
+            if (eachTick != null) eachTick.accept(t, stripOffset(h, parts));
             if (t < SETTLE) return;
             int off = stripOffset(h, parts);
             Integer[] row = new Integer[parts.length];
@@ -2945,6 +2961,7 @@ helper.runAfterDelay(60, () -> {
                 // Take the circuit down: a finished test stays standing, and a clock left running beside
                 // the next batch's tests (laid out over the same ground) fed signals into them.
                 for (int x = 0; x <= frameTo + 3; x++) for (int y = 0; y <= 2; y++) h.setBlock(x, y, 2, Blocks.AIR);
+                if (scenery != null) clearPlot(h);
                 if (problem == null) h.succeed(); else h.fail(problem);
             }
         });
@@ -3117,6 +3134,33 @@ helper.runAfterDelay(60, () -> {
         runCircuit(helper, wirelessCircuit(ModBlocks.ODDSTONE_BRICKS.get().asItem()), 6, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 4, 10, 0));
     }
 
+    /**
+     * The tests run in an empty flat world with nothing over them (see GameTestWorld). Under natural
+     * terrain each plot was a pit cut into caves, and gravel from the ceiling fell into the tests:
+     * a block of it between the two Transmitters of a wireless circuit failed that test.
+     */
+    @GameTest(template = EMPTY)
+    public static void gameTestWorldIsFlatWithNothingOverhead(GameTestHelper helper) {
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        if (!(level.getChunkSource().getGenerator() instanceof net.minecraft.world.level.levelgen.FlatLevelSource)) {
+            helper.fail("the game test world is not flat: " + level.getChunkSource().getGenerator().getClass().getSimpleName());
+            return;
+        }
+        BlockPos base = helper.absolutePos(new BlockPos(0, 6, 0));
+        for (int x = -3; x < 10; x++) {
+            for (int z = -3; z < 10; z++) {
+                for (int y = base.getY(); y < level.getMaxBuildHeight(); y++) {
+                    BlockPos p = new BlockPos(base.getX() + x, y, base.getZ() + z);
+                    if (!level.getBlockState(p).isAir()) {
+                        helper.fail("there is " + level.getBlockState(p).getBlock() + " over the tests at " + p);
+                        return;
+                    }
+                }
+            }
+        }
+        helper.succeed();
+    }
+
     private static Part[] pulserCircuit() {
         return new Part[]{part(1, Items.LEVER), engine(2, 10), part(3, Items.STONE_BUTTON), part(4, Items.LEVER)};
     }
@@ -3193,6 +3237,351 @@ helper.runAfterDelay(60, () -> {
     public static void circuitPulserFlipsAToggleSnappedSlowly(GameTestHelper helper) {
         runCircuit(helper, pulserCircuit(), 4, 10, true, (r, ph) -> clockFlipsToggle(r, ph, 1, 3, 10, 15));
     }
+
+    // ==================== Machines that move things, four ways (2026-11-26) ====================
+    // The circuits above run each redstone machine standing still, on a slow piston, on a fast piston
+    // and with every move snapped short. These do the same for the machine blocks that move things:
+    // a row of Pipes between two chests, a row of Fluid Pipes, a Storage pushing items out on a
+    // clock, and a Drill. Two rules hold for every one of them: time spent moving counts (a wait is
+    // not started again by landing), and landing is not a new signal unless the source was standing
+    // there. And nothing carried is lost or doubled.
+
+    /** The four situations: the piston driver's half period in ticks (0 = no piston), and whether every move is snapped short. */
+    private enum Way {
+        STILL(0, false), SLOW(10, false), FAST(3, false), SNAPPED(3, true);
+        final int half; final boolean snap;
+        Way(int half, boolean snap) { this.half = half; this.snap = snap; }
+    }
+
+    /** How many of this item the container at this place in the test holds (0 if none stands there). */
+    private static int countIn(GameTestHelper h, BlockPos at, Item item) {
+        int n = 0;
+        if (h.getBlockEntity(at) instanceof net.minecraft.world.Container c) {
+            for (int i = 0; i < c.getContainerSize(); i++) if (c.getItem(i).is(item)) n += c.getItem(i).getCount();
+        }
+        return n;
+    }
+
+    private static net.minecraft.world.phys.AABB plotBox(GameTestHelper h) {
+        return new net.minecraft.world.phys.AABB(h.absolutePos(new BlockPos(-2, -1, -2)), h.absolutePos(new BlockPos(9, 7, 9)));
+    }
+
+    /** How many of this item lie about the test as dropped items. */
+    private static int countOnGround(GameTestHelper h, Item item) {
+        int n = 0;
+        for (net.minecraft.world.entity.item.ItemEntity e : h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, plotBox(h))) {
+            if (e.getItem().is(item)) n += e.getItem().getCount();
+        }
+        return n;
+    }
+
+    /** Empties the test's plot: containers first (so that nothing spills), then every block, then dropped items. */
+    private static void clearPlot(GameTestHelper h) {
+        for (int pass = 0; pass < 2; pass++) {
+            for (int x = 0; x <= 6; x++) for (int y = 0; y <= 4; y++) for (int z = 0; z <= 6; z++) {
+                BlockPos at = new BlockPos(x, y, z);
+                if (pass == 0) { if (h.getBlockEntity(at) instanceof net.minecraft.world.Container c) c.clearContent(); }
+                else if (!h.getBlockState(at).isAir()) h.setBlock(at, Blocks.AIR);
+            }
+        }
+        for (net.minecraft.world.entity.item.ItemEntity e : h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, plotBox(h))) e.discard();
+    }
+
+    /** The height (3 at rest, 4 lifted) at which all five blocks of a lifted row stand, or -1 while any of them is moving. */
+    private static int rowHeight(GameTestHelper h, Block rowBlock) {
+        for (int y = 3; y <= 4; y++) {
+            boolean all = true;
+            for (int z = 1; z <= 5 && all; z++) all = h.getBlockState(new BlockPos(1, y, z)).is(rowBlock);
+            if (all) return y;
+        }
+        return -1;
+    }
+
+    /**
+     * The moving-pipe rig with the test driving the piston: a row of five blocks along z at (1,3,1..5),
+     * a sticky piston under its south end lifting and lowering it. times: ticks before the piston
+     * starts, ticks it is driven for (a whole number of its cycles), ticks afterwards. eachTick gets
+     * the tick number and the row's height (see rowHeight); finish returns what went wrong, or null.
+     */
+    private static void runLift(GameTestHelper h, Block rowBlock, Way way, int[] times,
+                                java.util.function.BiConsumer<Integer, Integer> eachTick, java.util.function.Supplier<String> finish) {
+        BlockPos driver = new BlockPos(1, 1, 5);
+        h.setBlock(driver, Blocks.STONE);
+        h.setBlock(new BlockPos(1, 2, 5), Blocks.STICKY_PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        for (int z = 1; z <= 5; z++) h.setBlock(new BlockPos(1, 3, z), rowBlock);
+        int moveFrom = times[0], moveTo = moveFrom + times[1], end = moveTo + times[2];
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            int t = ++tick[0];
+            if (t > end) return;
+            if (way.snap) {
+                for (int y = 4; y >= 3; y--) for (int z = 1; z <= 5; z++) {
+                    if (h.getBlockEntity(new BlockPos(1, y, z)) instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity m
+                            && !m.isSourcePiston()) m.finalTick();
+                }
+            }
+            if (way.half > 0 && t >= moveFrom && t < moveTo) {
+                h.setBlock(driver, ((t - moveFrom) / way.half) % 2 == 0 ? Blocks.REDSTONE_BLOCK : Blocks.STONE);
+            } else if (way.half > 0 && t == moveTo) {
+                h.setBlock(driver, Blocks.STONE);
+            }
+            eachTick.accept(t, rowHeight(h, rowBlock));
+            if (t == end) {
+                String problem = finish.get();
+                if (rowHeight(h, rowBlock) != 3) problem = "the row did not come back to rest where it started" + (problem == null ? "" : "; " + problem);
+                Ideomod.LOGGER.info("[FOURWAY] ^ {} row, {}: {}", rowBlock.getName().getString(), way, problem == null ? "ok" : problem);
+                clearPlot(h);
+                if (problem == null) h.succeed(); else h.fail(problem);
+            }
+        });
+    }
+
+    /**
+     * Eight cobblestone go from a chest, through a hopper, along a row of five Pipes into a second
+     * chest. However the row is moved, there are eight at every moment the row stands (in the chests,
+     * the hopper and the pipes together; none on the ground), never more than eight in sight, and all
+     * eight in the second chest in the end. On the slow piston and with moves snapped short, where the
+     * pipes get ticks of their own between moves, items must also arrive while the row is being moved.
+     */
+    private static void pipeRowFourWay(GameTestHelper h, Way way) {
+        final int n = 8;
+        final Item item = Items.COBBLESTONE;
+        BlockPos dest = new BlockPos(1, 3, 0), hopper = new BlockPos(2, 3, 5), source = new BlockPos(2, 4, 5);
+        h.setBlock(dest, Blocks.CHEST);
+        h.setBlock(hopper, Blocks.HOPPER.defaultBlockState().setValue(net.minecraft.world.level.block.HopperBlock.FACING, Direction.WEST));
+        h.setBlock(source, Blocks.CHEST);
+        ((net.minecraft.world.Container) h.getBlockEntity(source)).setItem(0, new ItemStack(item, n));
+        int[] times = {20, 300, 160};
+        int[] arrived = {0, 0};   // in the second chest when the piston starts, and when it stops
+        String[] problem = {null};
+        runLift(h, ModBlocks.MACHINE_PIPE.get(), way, times, (t, height) -> {
+            int inDest = countIn(h, dest, item), waiting = countIn(h, source, item) + countIn(h, hopper, item), inPipes = 0;
+            for (int y = 3; y <= 4; y++) for (int z = 1; z <= 5; z++) inPipes += countIn(h, new BlockPos(1, y, z), item);
+            int onGround = countOnGround(h, item);
+            int inSight = inDest + waiting + inPipes + onGround;
+            String counts = inDest + " in the second chest, " + inPipes + " in pipes, " + waiting + " in the first chest and hopper, " + onGround + " on the ground";
+            if (problem[0] == null) {
+                if (inSight > n) problem[0] = "at tick " + t + " there were " + inSight + " cobblestone for " + n + " put in: " + counts;
+                else if (height > 0 && inSight != n) problem[0] = "at tick " + t + ", the row standing, there were " + inSight + " cobblestone for " + n + " put in: " + counts;
+                else if (onGround > 0) problem[0] = "at tick " + t + " cobblestone lay on the ground: " + counts;
+            }
+            if (t == times[0]) arrived[0] = inDest;
+            if (t == times[0] + times[1]) arrived[1] = inDest;
+        }, () -> {
+            int inDest = countIn(h, dest, item);
+            Ideomod.LOGGER.info("[FOURWAY] pipes {}: {} arrived before the piston started, {} by the time it stopped, {} in the end",
+                    way, arrived[0], arrived[1], inDest);
+            if (problem[0] != null) return problem[0];
+            if ((way == Way.SLOW || way == Way.SNAPPED) && arrived[1] <= arrived[0])
+                return "no item reached the second chest in the " + times[1] + " ticks the row was being moved";
+            if (inDest != n) return "in the end the second chest holds " + inDest + " of " + n + " cobblestone";
+            return null;
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 600, batch = "fourway")
+    public static void fourWayPipeRowStill(GameTestHelper helper) { pipeRowFourWay(helper, Way.STILL); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 600, batch = "fourway")
+    public static void fourWayPipeRowMovingSlowly(GameTestHelper helper) { pipeRowFourWay(helper, Way.SLOW); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 600, batch = "fourway")
+    public static void fourWayPipeRowMovingFast(GameTestHelper helper) { pipeRowFourWay(helper, Way.FAST); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 600, batch = "fourway")
+    public static void fourWayPipeRowSnapped(GameTestHelper helper) { pipeRowFourWay(helper, Way.SNAPPED); }
+
+    /**
+     * Water put into the south end of a row of five Fluid Pipes ends in one of the two cauldrons past
+     * its north end (one at each height the row rests at). However the row is moved, the water is in
+     * exactly one place at every moment the row stands, never in two, and in a cauldron in the end.
+     * On the slow piston and with moves snapped short it must get there while the row is being moved.
+     */
+    private static void fluidPipeRowFourWay(GameTestHelper h, Way way) {
+        BlockPos[] cauldrons = {new BlockPos(1, 3, 0), new BlockPos(1, 4, 0)};
+        for (BlockPos c : cauldrons) h.setBlock(c, Blocks.CAULDRON);
+        int[] times = {10, 240, 100};
+        int[] filledAt = {-1};
+        String[] problem = {null};
+        runLift(h, ModBlocks.MACHINE_FLUID_PIPE.get(), way, times, (t, height) -> {
+            int full = 0, inPipes = 0;
+            for (BlockPos c : cauldrons) if (h.getBlockState(c).is(Blocks.WATER_CAULDRON)) full++;
+            for (int y = 3; y <= 4; y++) for (int z = 1; z <= 5; z++) {
+                if (h.getBlockEntity(new BlockPos(1, y, z)) instanceof MachineFluidPipeBlockEntity pipe && pipe.hasFluid()) inPipes++;
+            }
+            if (full > 0 && filledAt[0] < 0) filledAt[0] = t;
+            if (problem[0] == null) {
+                if (full + inPipes > 1) problem[0] = "at tick " + t + " the water was in " + inPipes + " pipe(s) and " + full + " cauldron(s) at once";
+                else if (height > 0 && full + inPipes != 1) problem[0] = "at tick " + t + ", the row standing, the water was nowhere";
+            }
+        }, () -> {
+            Ideomod.LOGGER.info("[FOURWAY] fluid pipes {}: a cauldron was filled at tick {}", way, filledAt[0]);
+            if (problem[0] != null) return problem[0];
+            if (filledAt[0] < 0) return "the water never reached a cauldron";
+            if ((way == Way.SLOW || way == Way.SNAPPED) && filledAt[0] > times[0] + times[1])
+                return "the water reached a cauldron only at tick " + filledAt[0] + ", after the row had stopped moving";
+            return null;
+        });
+        if (!(h.getBlockEntity(new BlockPos(1, 3, 5)) instanceof MachineFluidPipeBlockEntity first)) { h.fail("no fluid pipe block entity"); return; }
+        first.setFluidType(FluidType.WATER);
+        first.onFluidReceived(Direction.SOUTH);            // came in from the south, so it heads north
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 500, batch = "fourway")
+    public static void fourWayFluidPipeRowStill(GameTestHelper helper) { fluidPipeRowFourWay(helper, Way.STILL); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 500, batch = "fourway")
+    public static void fourWayFluidPipeRowMovingSlowly(GameTestHelper helper) { fluidPipeRowFourWay(helper, Way.SLOW); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 500, batch = "fourway")
+    public static void fourWayFluidPipeRowMovingFast(GameTestHelper helper) { fluidPipeRowFourWay(helper, Way.FAST); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 500, batch = "fourway")
+    public static void fourWayFluidPipeRowSnapped(GameTestHelper helper) { fluidPipeRowFourWay(helper, Way.SNAPPED); }
+
+    /**
+     * Toggle (latched) -> Engine every 10 ticks -> Storage holding 64 cobblestone, on the circuits'
+     * strip. A chest stands beside the Storage where the strip rests, a second beside where it is
+     * pushed to. Every pulse pushes one item out: standing still, one per pulse into the first chest.
+     * Moved, the Engine comes along, so landing is no pulse: never more items out than pulses seen.
+     * And the 64 are all there at every moment the strip stands.
+     */
+    private static void storageFourWay(GameTestHelper h, Way way) {
+        final int n = 64;
+        final Item item = Items.COBBLESTONE;
+        Part[] parts = {part(1, Items.LEVER), engine(2, 10),
+                new Part(3, Items.BARREL, be -> ((net.minecraft.world.Container) be).setItem(
+                        com.ideomancer.ideomod.block.machine.MachineStorageBlockEntity.FIRST_SLOT, new ItemStack(item, n)))};
+        BlockPos chestAtRest = new BlockPos(3, 2, 3), chestPushed = new BlockPos(4, 2, 1);
+        int[] times = {100, 240, 100};
+        int stillTo = SETTLE + times[0], moveTo = stillTo + times[1];
+        int[] out = new int[4];   // items in the chests at SETTLE, when the piston starts, when it stops, 20 ticks later
+        String[] problem = {null};
+        runCircuit(h, parts, 3, way.half, way.snap, times, () -> {
+            h.setBlock(chestAtRest, Blocks.CHEST);
+            h.setBlock(chestPushed, Blocks.CHEST);
+        }, (t, offset) -> {
+            int inChests = countIn(h, chestAtRest, item) + countIn(h, chestPushed, item);
+            int inStorage = countIn(h, new BlockPos(3, 2, 2), item) + countIn(h, new BlockPos(4, 2, 2), item);
+            int onGround = countOnGround(h, item);
+            if (t == SETTLE) out[0] = inChests;
+            if (t == stillTo) out[1] = inChests;
+            if (t == moveTo) out[2] = inChests;
+            if (t == moveTo + 20) out[3] = inChests;
+            if (t <= 3 || problem[0] != null) return;   // the Storage is filled at tick 2
+            String counts = inStorage + " in the Storage, " + inChests + " in the chests, " + onGround + " on the ground";
+            if (inStorage + inChests + onGround > n) problem[0] = "at tick " + t + " there were more than " + n + " cobblestone: " + counts;
+            else if (offset >= 0 && inStorage + inChests != n) problem[0] = "at tick " + t + ", the strip standing, the " + n + " cobblestone were " + counts;
+        }, (r, ph) -> {
+            int a = ph[0], b = a + ph[1], c = b + ph[2];
+            int stillPulses = risesOf(r, 1, 0, a), movePulses = risesOf(r, 1, a, b), afterPulses = risesOf(r, 1, b + 20, c);
+            int inChests = countIn(h, chestAtRest, item) + countIn(h, chestPushed, item);
+            int stillOut = out[1] - out[0], moveOut = out[2] - out[1], afterOut = inChests - out[3];
+            Ideomod.LOGGER.info("[FOURWAY] storage {}: still {} items for {} pulses; moving {} for {} seen; after {} for {}",
+                    way, stillOut, stillPulses, moveOut, movePulses, afterOut, afterPulses);
+            if (problem[0] != null) return problem[0];
+            String s = staysOn(r, 0, "the latched source Toggle");
+            if (s != null) return s;
+            if (Math.abs(stillOut - stillPulses) > 1) return "while still the Storage pushed out " + stillOut + " items for " + stillPulses + " pulses";
+            if (ph[1] > 0) {
+                if (moveOut > movePulses + 2) return "while moving the Storage pushed out " + moveOut + " items for " + movePulses + " pulses seen";
+                if (moveOut > ph[1] / 10 + 2) return "while moving the Storage pushed out " + moveOut + " items, more than the clock can drive";
+                if ((way == Way.SLOW || way == Way.SNAPPED) && moveOut < 6) return "while moving the Storage pushed out only " + moveOut + " items in " + ph[1] + " ticks";
+            }
+            if (Math.abs(afterOut - afterPulses) > 1) return "after moving the Storage pushed out " + afterOut + " items for " + afterPulses + " pulses";
+            return null;
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "fourway")
+    public static void fourWayStorageStill(GameTestHelper helper) { storageFourWay(helper, Way.STILL); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "fourway")
+    public static void fourWayStorageMovingSlowly(GameTestHelper helper) { storageFourWay(helper, Way.SLOW); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "fourway")
+    public static void fourWayStorageMovingFast(GameTestHelper helper) { storageFourWay(helper, Way.FAST); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 700, batch = "fourway")
+    public static void fourWayStorageSnapped(GameTestHelper helper) { storageFourWay(helper, Way.SNAPPED); }
+
+    /**
+     * Toggle (latched) -> Drill with a diamond pickaxe, on the circuits' strip, the signal on its west
+     * so that it cuts to the east. Ancient debris (113 ticks with that pickaxe, and a block a piston
+     * can push) stands in front of it, and a second block in front of where the strip is pushed to.
+     * A Drill cannot be moved while it cuts (README, Machine Drill), and its cuts are kept in memory
+     * only, so the piston must not get it off the first block: that cut takes its 113 ticks, the strip
+     * standing the whole time, however the piston works. Then the strip moves. Where the Drill gets a
+     * tick of its own at the far end (slow piston, snapped moves) it takes up the second block at once
+     * and holds the strip there for another 113 ticks. One item drops per block cut, and the pickaxe
+     * loses one point for each.
+     */
+    private static void drillFourWay(GameTestHelper h, Way way) {
+        final Block ore = Blocks.ANCIENT_DEBRIS;
+        final int cutTicks = 113;
+        Part[] parts = {part(1, Items.LEVER), part(2, Items.DIAMOND_PICKAXE)};
+        BlockPos first = new BlockPos(3, 2, 2), second = new BlockPos(4, 2, 2);
+        int[] times = {20, 300, 60};
+        // per cut: the tick it was first seen running, the tick its block was gone, where the strip stood
+        int[][] cut = {{-1, -1, 0}, {-1, -1, 0}};
+        int[] movedAt = {-1};
+        String[] problem = {null};
+        runCircuit(h, parts, 2, way.half, way.snap, times, () -> {
+            h.setBlock(first, ore);
+            h.setBlock(second, ore);
+        }, (t, offset) -> {
+            if (t > 10 && offset != 0 && movedAt[0] < 0) movedAt[0] = t;
+            boolean drilling = false;
+            for (int x = 2; x <= 3; x++) {
+                BlockState s = h.getBlockState(new BlockPos(x, 2, 2));
+                if (s.getBlock() instanceof com.ideomancer.ideomod.block.machine.MachineDrillBlock) drilling |= s.getValue(com.ideomancer.ideomod.block.machine.MachineDrillBlock.DRILLING);
+            }
+            BlockPos[] blocks = {first, second};
+            for (int i = 0; i < 2; i++) {
+                if (cut[i][1] >= 0) continue;                               // that block is gone
+                if (i == 1 && cut[0][1] < 0) break;                         // one cut at a time: the second block is out of reach before the first is gone
+                if (h.getBlockState(blocks[i]).isAir()) { cut[i][1] = t; continue; }
+                if (cut[i][0] < 0) { if (drilling) { cut[i][0] = t; cut[i][2] = offset; } continue; }
+                if (offset != cut[i][2] && problem[0] == null) {
+                    problem[0] = "at tick " + t + " the strip was " + (offset < 0 ? "moving" : "at " + offset) + " while the Drill was cutting its "
+                            + (i == 0 ? "first" : "second") + " block (begun at tick " + cut[i][0] + " with the strip at " + cut[i][2] + ")";
+                }
+            }
+        }, (r, ph) -> {
+            int broken = (cut[0][1] >= 0 ? 1 : 0) + (cut[1][1] >= 0 ? 1 : 0);
+            int drops = countOnGround(h, ore.asItem());
+            int wear = h.getBlockEntity(new BlockPos(2, 2, 2)) instanceof MachineFrameBlockEntity be ? be.getSpecializationItem().getDamageValue() : -1;
+            Ideomod.LOGGER.info("[FOURWAY] drill {}: first cut ticks {}..{}, second {}..{} (strip at {}), strip first moved at tick {}, {} drops, wear {}",
+                    way, cut[0][0], cut[0][1], cut[1][0], cut[1][1], cut[1][2], movedAt[0], drops, wear);
+            if (problem[0] != null) return problem[0];
+            if (cut[0][1] < 0) return "the Drill never cut the block in front of it";
+            for (int i = 0; i < 2; i++) {
+                if (cut[i][1] < 0) continue;
+                int took = cut[i][1] - cut[i][0];
+                if (cut[i][0] < 0 || Math.abs(took - cutTicks) > 2)
+                    return "the " + (i == 0 ? "first" : "second") + " cut ran from tick " + cut[i][0] + " to " + cut[i][1] + ": " + took + " ticks, not " + cutTicks;
+            }
+            if (movedAt[0] >= 0 && movedAt[0] < cut[0][1]) return "the strip moved at tick " + movedAt[0] + ", before the first cut was done at tick " + cut[0][1];
+            if (way == Way.STILL && broken != 1) return "standing still the Drill cut " + broken + " blocks (the second is out of its reach)";
+            if (way != Way.STILL && movedAt[0] < 0) return "the strip never moved after the first cut was done";
+            if ((way == Way.SLOW || way == Way.SNAPPED) && broken != 2) return "the Drill did not cut the block in front of where it was pushed to";
+            if (drops != broken) return broken + " blocks were cut and " + drops + " items dropped";
+            if (wear != broken) return broken + " blocks were cut and the pickaxe lost " + wear + " points";
+            return null;
+        });
+    }
+
+    @GameTest(template = EMPTY, timeoutTicks = 600, batch = "fourway")
+    public static void fourWayDrillStill(GameTestHelper helper) { drillFourWay(helper, Way.STILL); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 600, batch = "fourway")
+    public static void fourWayDrillMovingSlowly(GameTestHelper helper) { drillFourWay(helper, Way.SLOW); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 600, batch = "fourway")
+    public static void fourWayDrillMovingFast(GameTestHelper helper) { drillFourWay(helper, Way.FAST); }
+
+    @GameTest(template = EMPTY, timeoutTicks = 600, batch = "fourway")
+    public static void fourWayDrillSnapped(GameTestHelper helper) { drillFourWay(helper, Way.SNAPPED); }
 
     /**
      * A pulse of one tick (shorter than the 2-tick reaction time) still counts: a Toggle flips, a Timer

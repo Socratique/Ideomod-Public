@@ -4,6 +4,7 @@ import com.ideomancer.ideomod.block.frame.FramedBlock;
 import com.ideomancer.ideomod.block.frame.FramedBlockEntity;
 import com.ideomancer.ideomod.block.frame.IFrameBlock;
 import com.ideomancer.ideomod.block.machine.MachineBraceBlock;
+import com.ideomancer.ideomod.block.machine.MachineDrillBlock;
 import com.ideomancer.ideomod.block.machine.MachineFrameBlock;
 import com.ideomancer.ideomod.block.piston.RangedPistonFlags;
 import com.ideomancer.ideomod.block.movement.MovementScanHelper;
@@ -222,6 +223,43 @@ public abstract class PistonStructureResolverMixin {
                 return;
             }
         }
+
+        // --- A Drill in the middle of a cut holds what is stuck to it ---
+        // It cannot be moved (PistonBaseBlockMixin, Feature 6), "so a moving machine waits for its
+        // drill". Vanilla leaves a block that cannot be moved behind when it is only stuck to the
+        // side of the group, so the machine went on and tore itself off its Drill (the frame under
+        // a Drill pulled away from it; found by the four-way Drill test). The grab is real here
+        // (the rules above let it through), so the Drill anchors the group: the move fails.
+        if (ideomod$isCuttingDrill(neighborState)) {
+            cir.setReturnValue(false);
+        }
+    }
+
+    @Unique
+    private static boolean ideomod$isCuttingDrill(BlockState state) {
+        return state.getBlock() instanceof MachineDrillBlock && state.getValue(MachineDrillBlock.DRILLING);
+    }
+
+    /**
+     * The same for a cutting Drill straight behind a block of the group (on the side the group is
+     * moving away from): vanilla's walk back along the line stops at a block that cannot be moved
+     * and leaves it standing. If the block in front of it sticks to it, the Drill anchors the group.
+     */
+    @Unique
+    private boolean ideomod$hasCuttingDrillBehind() {
+        Direction back = this.pushDirection.getOpposite();
+        for (BlockPos pushedPos : this.toPush) {
+            BlockPos behind = pushedPos.relative(back);
+            if (this.toPush.contains(behind)) continue;
+            BlockState drill = this.level.getBlockState(behind);
+            if (!ideomod$isCuttingDrill(drill)) continue;
+            BlockState pushed = this.level.getBlockState(pushedPos);
+            if (pushed.isStickyBlock() && pushed.canStickTo(drill) && drill.canStickTo(pushed)
+                    && !StickinessRules.isGrabBlocked(pushed, drill)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ====================================================================
@@ -395,7 +433,7 @@ public abstract class PistonStructureResolverMixin {
         // check silently stops the walk (returns true = "fine, stop here").
         // But for frame-sticky immovable blocks, we need to treat them as
         // anchors that prevent the entire group from moving.
-        if (ideomod$hasImmovableFrameAnchor()) {
+        if (ideomod$hasImmovableFrameAnchor() || ideomod$hasCuttingDrillBehind()) {
             cir.setReturnValue(false);
         }
     }
