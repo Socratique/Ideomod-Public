@@ -247,9 +247,10 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
             // pendingInputFace is set by canPlaceItemThroughFace() for hopper/automation.
             // For GUI insertion, PositionBoundContainer.setItem() calls onItemReceived() directly.
             if (wasEmpty && !stack.isEmpty()) {
-                Direction face = pendingInputFace.get();
-                if (face != null) {
-                    pendingInputFace.remove();
+                Direction face = this.pendingInputFace;
+                boolean fresh = this.level != null && this.level.getGameTime() == this.pendingInputFaceTime;
+                this.pendingInputFace = null;
+                if (face != null && fresh) {
                     onItemReceived(face);
                 }
             }
@@ -301,8 +302,17 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
      * an item. Set in canPlaceItemThroughFace(), read and cleared in setItem().
      * This bridges the gap between the WorldlyContainer check (which knows the
      * direction) and the Container setter (which doesn't).
+     *
+     * It belongs to this pipe and to the tick it was noted in. Until 2026-11-27 it was one
+     * value for the whole thread: an insert that was only tried (a simulated insert makes the
+     * same check and then sets nothing) left its face behind, and the next pipe to be given an
+     * item, whichever it was, took that face as its own and routed by it. Now no other pipe
+     * can read it, the item handler below clears it after every insert, tried or real, and a
+     * face from an earlier tick is not used.
      */
-    private static final ThreadLocal<Direction> pendingInputFace = new ThreadLocal<>();
+    @Nullable
+    private Direction pendingInputFace = null;
+    private long pendingInputFaceTime = Long.MIN_VALUE;
 
     /**
      * External sources can place items into the transit slot from any face.
@@ -312,7 +322,8 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
     @Override
     public boolean canPlaceItemThroughFace(int slot, ItemStack stack, @Nullable Direction direction) {
         if (slot == TRANSIT_SLOT && canPlaceItem(slot, stack)) {
-            pendingInputFace.set(direction);
+            this.pendingInputFace = direction;
+            this.pendingInputFaceTime = this.level != null ? this.level.getGameTime() : Long.MIN_VALUE;
             return true;
         }
         return false;
@@ -447,7 +458,17 @@ public class MachinePipeBlockEntity extends MachineFrameBlockEntity {
             for (int i = 0; i < Direction.values().length; i++) {
                 Direction dir = Direction.values()[i];
                 this.itemHandlers[i] = LazyOptional.of(
-                        () -> new SidedInvWrapper(this, dir));
+                        () -> new SidedInvWrapper(this, dir) {
+                            @Override
+                            public @NotNull ItemStack insertItem(int slot, @NotNull ItemStack stack, boolean simulate) {
+                                try {
+                                    return super.insertItem(slot, stack, simulate);
+                                } finally {
+                                    // used by setItem if the item went in; a try that set nothing leaves no face behind
+                                    MachinePipeBlockEntity.this.pendingInputFace = null;
+                                }
+                            }
+                        });
             }
         }
         return this.itemHandlers;

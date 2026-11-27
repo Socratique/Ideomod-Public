@@ -15,10 +15,6 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.WeakHashMap;
-
 /**
  * Machine Track -- carries a pulse along a line of Tracks and pushes Trolleys as it passes.
  *
@@ -49,11 +45,8 @@ public class MachineTrackBlock extends AbstractMachineBlock {
     /** How much the indicator dims each tick after a pulse passes (15, 10, 5, off). */
     private static final int FADE_STEP = 5;
 
-    /** Per world: the last pulse id each Track passed on, and the pulse each Track will pass on next tick. */
-    private static final Map<Level, Map<Long, Long>> SEEN = new WeakHashMap<>();
-    private static final Map<Level, Map<Long, Pending>> PENDING = new WeakHashMap<>();
-
-    private record Pending(long id, Direction from) {}
+    // The last pulse each Track passed on, and the pulse it will pass on next tick, are kept in the
+    // Track's block entity and saved with it (MachineFrameBlockEntity.noteTrackPulse, holdTrackPulse).
 
     public MachineTrackBlock(Properties properties) {
         super(properties);
@@ -152,9 +145,8 @@ public class MachineTrackBlock extends AbstractMachineBlock {
      * on is ignored.
      */
     private void receivePulse(Level level, BlockPos pos, Direction from, long id) {
-        Map<Long, Long> seen = SEEN.computeIfAbsent(level, l -> new HashMap<>());
-        Long last = seen.put(pos.asLong(), id);
-        if (last != null && last == id) return;
+        if (!(level.getBlockEntity(pos) instanceof MachineFrameBlockEntity machine)) return;
+        if (!machine.noteTrackPulse(id)) return;
         Direction pushDir = from.getOpposite();
         for (Direction tFace : Direction.values()) {
             if (level.getBlockState(pos.relative(tFace)).getBlock() instanceof MachineTrolleyBlock) {
@@ -163,28 +155,29 @@ public class MachineTrackBlock extends AbstractMachineBlock {
         }
         BlockState state = level.getBlockState(pos);
         if (state.getValue(POWER) != 15) level.setBlock(pos, state.setValue(POWER, 15), 2);
-        PENDING.computeIfAbsent(level, l -> new HashMap<>()).put(pos.asLong(), new Pending(id, from));
+        machine.holdTrackPulse(id, from);
         level.scheduleTick(pos, this, 1);
     }
 
     /** Next tick: pass a waiting pulse on to the neighbouring Tracks, and dim the indicator a step. */
     @Override
     public void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        Map<Long, Pending> pending = PENDING.get(level);
-        Pending p = pending == null ? null : pending.remove(pos.asLong());
-        if (p != null) {
+        MachineFrameBlockEntity machine = level.getBlockEntity(pos) instanceof MachineFrameBlockEntity m ? m : null;
+        if (machine != null && machine.holdsTrackPulse()) {
+            long id = machine.getHeldTrackPulse();
+            Direction from = machine.takeHeldTrackPulse();
             for (Direction dir : Direction.values()) {
-                if (dir == p.from()) continue;
+                if (dir == from) continue;
                 BlockPos nPos = pos.relative(dir);
                 if (level.getBlockState(nPos).getBlock() instanceof MachineTrackBlock track) {
-                    track.receivePulse(level, nPos, dir.getOpposite(), p.id());
+                    track.receivePulse(level, nPos, dir.getOpposite(), id);
                 }
             }
         }
         BlockState now = level.getBlockState(pos);
         if (!now.is(this)) return;
         int power = now.getValue(POWER);
-        if (pending != null && pending.containsKey(pos.asLong())) return;  // a new pulse just lit it again
+        if (machine != null && machine.holdsTrackPulse()) return;  // a new pulse just lit it again
         if (power > 0) {
             int dimmer = Math.max(0, power - FADE_STEP);
             level.setBlock(pos, now.setValue(POWER, dimmer), 2);
@@ -193,10 +186,7 @@ public class MachineTrackBlock extends AbstractMachineBlock {
     }
 
     private static void forget(Level level, BlockPos pos) {
-        Map<Long, Long> seen = SEEN.get(level);
-        if (seen != null) seen.remove(pos.asLong());
-        Map<Long, Pending> pending = PENDING.get(level);
-        if (pending != null) pending.remove(pos.asLong());
+        if (level.getBlockEntity(pos) instanceof MachineFrameBlockEntity machine) machine.forgetTrackPulses();
     }
 
     @Override

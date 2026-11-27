@@ -103,6 +103,8 @@ public class BlockMoveHelper {
             toDestroy = resolver.getToDestroy();
         } finally {
             RangedPistonFlags.clear();
+            // This resolver is read here, not by the piston mixins: don't leave it (and its level) recorded.
+            ResolvedMoves.clear();
         }
 
         // Basic sanity checks

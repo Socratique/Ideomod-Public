@@ -158,6 +158,21 @@ public class IdeomodConfig {
     private static int seatRepeatInterval = 10;
 
     // ========================================================================
+    // THE BUILT-IN DEFAULTS
+    // ========================================================================
+
+    /**
+     * Every setting as it is written above, before any file or server has been read, in the
+     * config file's own form. Must stay below the last setting: it is taken as the class loads,
+     * from the values the fields have just been given.
+     */
+    private static final JsonObject DEFAULTS;
+    static {
+        populateDefaultMobs();
+        DEFAULTS = toJson();
+    }
+
+    // ========================================================================
     // GETTERS — Oddstone
     // ========================================================================
 
@@ -691,11 +706,19 @@ public class IdeomodConfig {
                 sympatheticRadius, basePushLimit);
     }
 
-    /** Client: back to this game's own config file after leaving a server. */
+    /**
+     * Client: back to this game's own config file after leaving a server. The file is read over
+     * the built-in defaults, not over the server's values: a setting the file leaves out reads as
+     * "keep the current value", and the current value was the server's, which then stayed for
+     * the rest of the session (in singleplayer too).
+     */
     public static void restoreLocalConfig() {
         if (!usingServerConfig) return;
-        usingServerConfig = false;
-        reloadConfig();
+        synchronized (LOCK) {
+            usingServerConfig = false;
+            parseConfig(DEFAULTS);
+            reloadConfig();
+        }
     }
 
     public static boolean isUsingServerConfig() {

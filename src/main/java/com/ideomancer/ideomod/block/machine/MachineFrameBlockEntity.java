@@ -78,6 +78,10 @@ public class MachineFrameBlockEntity extends BlockEntity
     private static final String TAG_TRANSMITTER_SIGNAL = "TransmitterSignal";
     private static final String TAG_MOVEMENT_POWERED = "MovementPowered";
     private static final String TAG_MOVEMENT_PENDING_TICK = "MovementPendingTick";
+    private static final String TAG_TRACK_SEEN = "TrackSeen";
+    private static final String TAG_TRACK_PENDING = "TrackPending";
+    private static final String TAG_TRACK_PENDING_FROM = "TrackPendingFrom";
+    private static final String TAG_DRILL_CUTS = "DrillCuts";
 
     /**
      * The face from which this block receives redstone signal.
@@ -129,6 +133,28 @@ public class MachineFrameBlockEntity extends BlockEntity
      * existed): its first look only records the faces, so an upgraded world gets no stray pulse.
      */
     private int trackInputs = 0;
+
+    /**
+     * Track only: the id of the last pulse this Track passed on (it ignores that one if it comes
+     * round again), and the pulse it is holding to pass on at its next scheduled tick, with the
+     * side it came from. Saved with the block, so a pulse on its way down a line goes on after the
+     * chunk is unloaded or the world closed (the scheduled tick is saved by the game). Until
+     * 2026-11-27 both were kept in maps in memory: a pulse in flight was lost on unload, and the
+     * map of last pulses only ever lost an entry when a Track was removed. Not carried by a piston
+     * move: a moved Track starts clean, as it did when a move removed its map entries.
+     */
+    private boolean trackHasSeen = false;
+    private long trackSeen = 0L;
+    @Nullable private Direction trackPendingFrom = null;
+    private long trackPending = 0L;
+
+    /**
+     * Drill only: the cuts in progress (MachineDrillBlock works on this list in its tick). Saved
+     * with the block, so a cut goes on from where it was after a save; until 2026-11-27 they were
+     * kept in a map in memory and started again from nothing. Not carried by a piston move (a
+     * Drill cannot be moved while it cuts).
+     */
+    private final java.util.List<MachineDrillBlock.Cut> drillCuts = new java.util.ArrayList<>();
 
     /**
      * Configured output duration for the Machine Timer, in game ticks.
@@ -401,6 +427,59 @@ public class MachineFrameBlockEntity extends BlockEntity
         }
     }
 
+    /** Marks the chunk as needing a save, without the comparator updates setChanged() also sends. */
+    private void markUnsaved() {
+        if (this.level != null) this.level.blockEntityChanged(this.worldPosition);
+    }
+
+    /** Track: notes the pulse as the last one passed on; false if it already was (it has come round again). */
+    public boolean noteTrackPulse(long id) {
+        if (this.trackHasSeen && this.trackSeen == id) return false;
+        this.trackHasSeen = true;
+        this.trackSeen = id;
+        markUnsaved();
+        return true;
+    }
+
+    /** Track: holds a pulse to pass on at the next scheduled tick. */
+    public void holdTrackPulse(long id, Direction from) {
+        this.trackPending = id;
+        this.trackPendingFrom = from;
+        markUnsaved();
+    }
+
+    public boolean holdsTrackPulse() {
+        return this.trackPendingFrom != null;
+    }
+
+    public long getHeldTrackPulse() {
+        return this.trackPending;
+    }
+
+    /** Track: the side the held pulse came from, taking the pulse out; null if none is held. */
+    @Nullable
+    public Direction takeHeldTrackPulse() {
+        Direction from = this.trackPendingFrom;
+        if (from != null) {
+            this.trackPendingFrom = null;
+            markUnsaved();
+        }
+        return from;
+    }
+
+    /** Track: forgets the last pulse and any pulse held (the Track is going). */
+    public void forgetTrackPulses() {
+        this.trackHasSeen = false;
+        this.trackSeen = 0L;
+        this.trackPendingFrom = null;
+        this.trackPending = 0L;
+    }
+
+    /** Drill: the cuts in progress, for MachineDrillBlock to work on. */
+    java.util.List<MachineDrillBlock.Cut> getDrillCuts() {
+        return this.drillCuts;
+    }
+
     // ========================================================================
     // TIMER DURATION AND COUNTDOWN (for Machine Timer)
     // ========================================================================
@@ -598,6 +677,12 @@ public class MachineFrameBlockEntity extends BlockEntity
         if (this.getBlockState().getBlock() instanceof MachineTrackBlock) {
             tag.putInt(TAG_TRACK_INPUTS, this.trackInputs);
         }
+        if (this.trackHasSeen) tag.putLong(TAG_TRACK_SEEN, this.trackSeen);
+        if (this.trackPendingFrom != null) {
+            tag.putLong(TAG_TRACK_PENDING, this.trackPending);
+            tag.putInt(TAG_TRACK_PENDING_FROM, this.trackPendingFrom.get3DDataValue());
+        }
+        if (!this.drillCuts.isEmpty()) tag.put(TAG_DRILL_CUTS, MachineDrillBlock.saveCuts(this.drillCuts));
     }
 
     @Override
@@ -624,6 +709,15 @@ public class MachineFrameBlockEntity extends BlockEntity
         }
         this.inputWasLow = tag.getBoolean(TAG_INPUT_WAS_LOW);
         this.trackInputs = tag.contains(TAG_TRACK_INPUTS) ? tag.getInt(TAG_TRACK_INPUTS) : -1;
+        this.trackHasSeen = tag.contains(TAG_TRACK_SEEN);
+        this.trackSeen = tag.getLong(TAG_TRACK_SEEN);
+        this.trackPendingFrom = tag.contains(TAG_TRACK_PENDING_FROM)
+                ? Direction.from3DDataValue(tag.getInt(TAG_TRACK_PENDING_FROM)) : null;
+        this.trackPending = tag.getLong(TAG_TRACK_PENDING);
+        this.drillCuts.clear();
+        if (tag.contains(TAG_DRILL_CUTS)) {
+            this.drillCuts.addAll(MachineDrillBlock.loadCuts(tag.getList(TAG_DRILL_CUTS, net.minecraft.nbt.Tag.TAG_COMPOUND)));
+        }
         if (tag.contains(TAG_TIMER_DURATION)) {
             this.timerDuration = Math.max(1, tag.getInt(TAG_TIMER_DURATION));
         } else {
@@ -1042,6 +1136,16 @@ public class MachineFrameBlockEntity extends BlockEntity
 
     @Override
     public void setItem(int slot, ItemStack stack) {
+        // The item that is already there, put there again, changes nothing. The menu does this:
+        // a drag across the occupied slot with the same item in hand sets the slot to a copy of
+        // what it holds, and a click on it with the same item sets it to its own stack. Both used
+        // to go through the swap check below, which put the machine's settings back to their
+        // defaults (input face, Repeater delay, Timer, Transmitter strength...) and left its block
+        // state as it was.
+        if (slot == 0 && !stack.isEmpty() && ItemStack.matches(this.items.get(0), stack)) {
+            this.items.set(0, stack);
+            return;
+        }
         ItemStack oldStack = slot == 0 ? this.specMemory.copy() : this.items.get(slot).copy();
         this.items.set(slot, stack);
         if (stack.getCount() > this.getMaxStackSize()) {

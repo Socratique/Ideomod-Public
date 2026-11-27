@@ -9,7 +9,9 @@ import net.minecraftforge.fml.common.Mod;
 
 /**
  * After leaving a server whose config this client was using (ConfigSyncPacket), go
- * back to this game's own config file.
+ * back to this game's own config file. Also lets go of what was kept from the world
+ * that is being left: the last piston move resolved on this thread (it holds the
+ * world), and the creative tab's list of frameable blocks (it follows that world's tags).
  *
  * Written by Claude, directed and guided by The Ideomancer.
  */
@@ -21,5 +23,7 @@ public final class ClientConfigEvents {
     @SubscribeEvent
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         IdeomodConfig.restoreLocalConfig();
+        com.ideomancer.ideomod.block.movement.ResolvedMoves.clear();
+        com.ideomancer.ideomod.registry.ModCreativeTabs.invalidateCache();
     }
 }

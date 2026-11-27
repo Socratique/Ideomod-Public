@@ -28,10 +28,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * Machine Drill -- a Machine Base holding a pickaxe (Ideomancer, 2026-11-06).
@@ -62,7 +59,9 @@ import java.util.WeakHashMap;
  *
  * All of this runs in the Drill's server tick, which reads the signal on each face itself
  * (so a Drill that arrives somewhere already powered starts at once). The cuts in progress
- * live only in memory: after a restart they start again from nothing.
+ * are kept in the Drill's block entity and saved with it: after the chunk is unloaded or the
+ * world closed, a cut goes on from where it was (until 2026-11-27 they were kept in memory
+ * only, and started again from nothing).
  *
  * Written by Claude, directed and guided by The Ideomancer.
  */
@@ -72,11 +71,12 @@ public class MachineDrillBlock extends AbstractMachineBlock {
     public static final BooleanProperty DRILLING = BooleanProperty.create("drilling");
 
     /** One block being cut. */
-    private static final class Cut {
+    static final class Cut {
         final Direction side;
         final BlockPos pos;
         final int crackId;
         BlockState state;
+        /** Ticks the whole cut takes; 0 for a cut back from a save, worked out again at its next tick. */
         int total;
         int elapsed;
         int stage = -1;
@@ -91,8 +91,44 @@ public class MachineDrillBlock extends AbstractMachineBlock {
         }
     }
 
-    /** Cuts in progress, per level, per Drill position. Server side only. */
-    private static final Map<Level, Map<BlockPos, List<Cut>>> CUTS = new WeakHashMap<>();
+    // The cuts in progress are a list in each Drill's block entity (MachineFrameBlockEntity.getDrillCuts),
+    // saved with it as below. Server side only.
+
+    private static final String TAG_CUT_POS = "Pos";
+    private static final String TAG_CUT_SIDE = "Side";
+    private static final String TAG_CUT_STATE = "State";
+    private static final String TAG_CUT_ELAPSED = "Elapsed";
+
+    static net.minecraft.nbt.ListTag saveCuts(List<Cut> cuts) {
+        net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
+        for (Cut c : cuts) {
+            net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+            tag.putLong(TAG_CUT_POS, c.pos.asLong());
+            tag.putInt(TAG_CUT_SIDE, c.side.get3DDataValue());
+            tag.put(TAG_CUT_STATE, net.minecraft.nbt.NbtUtils.writeBlockState(c.state));
+            tag.putInt(TAG_CUT_ELAPSED, c.elapsed);
+            list.add(tag);
+        }
+        return list;
+    }
+
+    /**
+     * Cuts read back from a save. The time each takes is worked out again at its next tick (it
+     * needs the world and the pickaxe); if the block there is no longer the one saved, the cut
+     * starts again on what is there, as it does for any block that changes under it.
+     */
+    static List<Cut> loadCuts(net.minecraft.nbt.ListTag list) {
+        List<Cut> cuts = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            net.minecraft.nbt.CompoundTag tag = list.getCompound(i);
+            BlockState state = net.minecraft.nbt.NbtUtils.readBlockState(
+                    net.minecraft.core.registries.BuiltInRegistries.BLOCK.asLookup(), tag.getCompound(TAG_CUT_STATE));
+            Cut c = new Cut(Direction.from3DDataValue(tag.getInt(TAG_CUT_SIDE)), BlockPos.of(tag.getLong(TAG_CUT_POS)), state, 0);
+            c.elapsed = Math.max(0, tag.getInt(TAG_CUT_ELAPSED));
+            cuts.add(c);
+        }
+        return cuts;
+    }
 
     public MachineDrillBlock(Properties properties) {
         super(properties);
@@ -177,16 +213,14 @@ public class MachineDrillBlock extends AbstractMachineBlock {
             }
         }
 
-        Map<BlockPos, List<Cut>> here = CUTS.get(level);
-        List<Cut> cuts = here == null ? null : here.get(pos);
+        List<Cut> cuts = be.getDrillCuts();
+        boolean hadCuts = !cuts.isEmpty();
 
         // a side that lost its signal (or a Drill with no pickaxe) stops, and its cracks clear
-        if (cuts != null) {
-            for (Cut c : new ArrayList<>(cuts)) {
-                if ((sides & (1 << c.side.get3DDataValue())) == 0) {
-                    clearCrack(level, c);
-                    cuts.remove(c);
-                }
+        for (Cut c : new ArrayList<>(cuts)) {
+            if ((sides & (1 << c.side.get3DDataValue())) == 0) {
+                clearCrack(level, c);
+                cuts.remove(c);
             }
         }
 
@@ -194,18 +228,13 @@ public class MachineDrillBlock extends AbstractMachineBlock {
         if (sides != 0) {
             for (Direction side : Direction.values()) {
                 if ((sides & (1 << side.get3DDataValue())) != 0) {
-                    if (cuts == null) {
-                        cuts = CUTS.computeIfAbsent(level, l -> new HashMap<>())
-                                .computeIfAbsent(pos.immutable(), p -> new ArrayList<>());
-                        here = CUTS.get(level);
-                    }
                     takeUp(level, pos, side, pickaxe, cuts);
                 }
             }
         }
 
         // advance the cuts (on a copy: breaking blocks can change things around us)
-        if (cuts != null) {
+        if (!cuts.isEmpty()) {
             for (Cut c : new ArrayList<>(cuts)) {
                 BlockState now = level.getBlockState(c.pos);
                 if (now != c.state) { // something else is there now: start again on it, or give up on it
@@ -217,6 +246,8 @@ public class MachineDrillBlock extends AbstractMachineBlock {
                     c.state = now;
                     c.total = mineTicks(level, c.pos, now, pickaxe);
                     c.elapsed = 0;
+                } else if (c.total <= 0) { // back from a save: the same block, its time worked out again
+                    c.total = mineTicks(level, c.pos, now, pickaxe);
                 }
                 c.elapsed++;
                 if (c.elapsed < c.total) {
@@ -231,16 +262,17 @@ public class MachineDrillBlock extends AbstractMachineBlock {
                 cuts.remove(c);
                 if (breakBlock((ServerLevel) level, pos, c.pos, pickaxe)) {
                     // the pickaxe broke: stop everything, empty the slot (the Drill becomes a Machine Base)
-                    cancel(level, pos);
+                    cancel(level, cuts);
                     be.setItem(0, ItemStack.EMPTY);
                     return;
                 }
                 be.setChanged();
             }
-            if (cuts.isEmpty() && here != null) here.remove(pos);
         }
+        // the progress is saved with the Drill: the chunk needs saving while a cut runs, and once more as the last one ends
+        if (hadCuts || !cuts.isEmpty()) level.blockEntityChanged(pos);
 
-        boolean drilling = cuts != null && !cuts.isEmpty();
+        boolean drilling = !cuts.isEmpty();
         BlockState st = level.getBlockState(pos);
         if (st.getBlock() instanceof MachineDrillBlock && st.getValue(DRILLING) != drilling) {
             level.setBlock(pos, st.setValue(DRILLING, drilling), Block.UPDATE_CLIENTS);
@@ -301,20 +333,17 @@ public class MachineDrillBlock extends AbstractMachineBlock {
         c.stage = -1;
     }
 
-    /** Stops every cut of the Drill at pos and clears their cracks. */
-    private static void cancel(Level level, BlockPos pos) {
-        Map<BlockPos, List<Cut>> here = CUTS.get(level);
-        if (here == null) return;
-        List<Cut> cuts = here.remove(pos);
-        if (cuts != null) {
-            for (Cut c : cuts) clearCrack(level, c);
-        }
+    /** Stops every cut in the list (one Drill's) and clears their cracks. */
+    private static void cancel(Level level, List<Cut> cuts) {
+        for (Cut c : cuts) clearCrack(level, c);
+        cuts.clear();
     }
 
     @Override
     public void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
-        if (!level.isClientSide() && !newState.is(state.getBlock())) {
-            cancel(level, pos);
+        if (!level.isClientSide() && !newState.is(state.getBlock())
+                && level.getBlockEntity(pos) instanceof MachineFrameBlockEntity be) {
+            cancel(level, be.getDrillCuts());
         }
         super.onRemove(state, level, pos, newState, movedByPiston);
     }

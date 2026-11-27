@@ -213,6 +213,12 @@ public class OddstonePortalBlock extends Block {
             BlockPos at = pos.immutable();
             serverLevel.getServer().tell(new TickTask(serverLevel.getServer().getTickCount(), () -> {
                 if (player.isRemoved() || player.level() != serverLevel) return;
+                // The queued move can run up to three ticks later (a busy server holds tasks back
+                // that long). By then the player may have died, mounted something or stepped out
+                // of the portal: whoever is no longer standing in it is not sent through, and
+                // takes no scatter damage.
+                if (!player.isAlive() || player.isSpectator() || player.isPassenger() || player.isVehicle()) return;
+                if (!player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(at))) return;
                 BlockState now = serverLevel.getBlockState(at);
                 if (!now.is(this)) return;
                 sendThrough(serverLevel, at, now, player);

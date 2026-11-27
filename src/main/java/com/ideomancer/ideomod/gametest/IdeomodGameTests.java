@@ -5872,4 +5872,362 @@ helper.runAfterDelay(60, () -> {
         }
         helper.succeed();
     }
+
+    // ==================== Machine Seat: one seat per block, and back on it after a save (2026-11-27) ====================
+
+    /**
+     * A second player who clicks a carried Seat in the tick it lands gets no seat of their own. The
+     * block is down one tick before its seat takes the new position as its anchor, and the click in
+     * between used to find no seat there and make a second one for the same block.
+     */
+    @GameTest(template = EMPTY)
+    public static void seatClickedAsItLandsGetsNoSecondSeat(GameTestHelper helper) {
+        BlockPos from = new BlockPos(2, 2, 3), to = new BlockPos(2, 3, 3);
+        placeSeat(helper, from);
+        Player rider = sitIn(helper, from, Direction.NORTH);
+        Player other = new Player(helper.getLevel(), BlockPos.ZERO, 0.0f,
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "seat-test-2")) {
+            @Override public boolean isSpectator() { return false; }
+            @Override public boolean isCreative() { return true; }
+            @Override public void aiStep() {}
+        };
+        other.setPos(helper.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2.0, 3.5)));
+        helper.setBlock(2, 1, 3, Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        helper.runAfterDelay(2, () -> helper.setBlock(2, 0, 3, Blocks.REDSTONE_BLOCK));
+        boolean[] clicked = {false};
+        helper.onEachTick(() -> {
+            if (clicked[0] || !helper.getBlockState(to).is(ModBlocks.MACHINE_SEAT.get())) return;
+            if (!(rider.getVehicle() instanceof com.ideomancer.ideomod.block.machine.MachineSeatEntity seat)) return;
+            if (seat.getAnchor().equals(helper.absolutePos(to))) return; // the seat has caught up: not the moment this is about
+            clicked[0] = true;
+            helper.useBlock(to, other);
+        });
+        helper.runAfterDelay(14, () -> {
+            int seats = helper.getLevel().getEntitiesOfClass(com.ideomancer.ideomod.block.machine.MachineSeatEntity.class,
+                    new net.minecraft.world.phys.AABB(helper.absolutePos(to)).inflate(2.0)).size();
+            if (!clicked[0]) helper.fail("never saw the Seat down with its seat still to catch up", to);
+            else if (other.getVehicle() != null) helper.fail("the second player was given a seat on a Seat someone sits in", to);
+            else if (seats != 1) helper.fail("expected one seat for the one Seat, found " + seats, to);
+            else if (rider.getVehicle() == null) helper.fail("the rider fell out", to);
+            else helper.succeed();
+        });
+    }
+
+    /**
+     * A rider who logs out while the Seat is being moved comes back sitting on it. The seat is saved
+     * with its rider and taken out of the world; here it is saved mid-move, removed, and loaded back
+     * from that save after the block has landed. It used to come back knowing only the place the
+     * block had left, and put the rider off there.
+     */
+    @GameTest(template = EMPTY)
+    public static void seatSavedMidMoveComesBackOnItsBlock(GameTestHelper helper) {
+        BlockPos from = new BlockPos(2, 2, 3), to = new BlockPos(2, 3, 3);
+        placeSeat(helper, from);
+        Player player = sitIn(helper, from, Direction.NORTH);
+        helper.setBlock(2, 1, 3, Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.UP));
+        helper.runAfterDelay(2, () -> helper.setBlock(2, 0, 3, Blocks.REDSTONE_BLOCK));
+        net.minecraft.nbt.CompoundTag[] saved = {null};
+        helper.onEachTick(() -> {
+            if (saved[0] != null || !helper.getBlockState(to).is(Blocks.MOVING_PISTON)) return;
+            if (!(player.getVehicle() instanceof com.ideomancer.ideomod.block.machine.MachineSeatEntity seat)) return;
+            if (seat.getY() <= helper.absolutePos(from).getY() + com.ideomancer.ideomod.block.machine.MachineSeatEntity.SEAT_HEIGHT + 0.01) return; // not following the move yet
+            net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+            if (!seat.save(tag)) return;
+            saved[0] = tag;
+            player.stopRiding();
+            seat.discard();
+        });
+        helper.runAfterDelay(14, () -> {
+            if (saved[0] == null) { helper.fail("the seat was never saved mid-move", to); return; }
+            if (!helper.getBlockState(to).is(ModBlocks.MACHINE_SEAT.get())) { helper.fail("the Seat did not land", to); return; }
+            net.minecraft.world.entity.Entity back = net.minecraft.world.entity.EntityType.loadEntityRecursive(saved[0], helper.getLevel(), e -> e);
+            if (back == null) { helper.fail("the saved seat did not load", to); return; }
+            helper.getLevel().addFreshEntity(back);
+            player.startRiding(back);
+        });
+        helper.runAfterDelay(18, () -> {
+            if (!(player.getVehicle() instanceof com.ideomancer.ideomod.block.machine.MachineSeatEntity seat)) { helper.fail("back from the save, the rider was put off the Seat", to); return; }
+            if (!seat.getAnchor().equals(helper.absolutePos(to))) helper.fail("back from the save, the seat is at " + seat.getAnchor() + ", not on its block", to);
+            else if (Math.abs(seat.getY() - (helper.absolutePos(to).getY() + com.ideomancer.ideomod.block.machine.MachineSeatEntity.SEAT_HEIGHT)) > 0.01) helper.fail("the seat is not on the block: y " + seat.getY(), to);
+            else helper.succeed();
+        });
+    }
+
+    // ==================== Leaving a server: settings the local file leaves out (2026-11-27) ====================
+
+    /**
+     * After leaving a server, a setting this game's own config file does not mention goes back to
+     * its built-in default. It used to keep the server's value until the game was restarted: the
+     * file is read over the current values, and those were the server's. Here the file is swapped
+     * for an empty one for a moment (and put back), a "server" sends a Seat repeat of 37 and a
+     * push limit of 99, and the client leaves. Own batch: it changes global settings for a moment.
+     */
+    @GameTest(template = EMPTY, batch = "config")
+    public static void leavingAServerRestoresDefaultsForSettingsTheFileLeavesOut(GameTestHelper helper) {
+        java.nio.file.Path file = net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get().resolve("ideomod").resolve("ideomod.json");
+        int seatBefore = IdeomodConfig.getSeatRepeatInterval();
+        String sent = IdeomodConfig.toNetworkString()
+                .replace("\"repeat_interval\":" + seatBefore, "\"repeat_interval\":37")
+                .replace("\"base_push_limit\":" + CONFIGURED_PUSH_LIMIT, "\"base_push_limit\":99");
+        byte[] original = null;
+        int seatDuring, seatAfter, pushAfter;
+        try {
+            if (java.nio.file.Files.exists(file)) original = java.nio.file.Files.readAllBytes(file);
+            java.nio.file.Files.createDirectories(file.getParent());
+            java.nio.file.Files.writeString(file, "{}");
+            IdeomodConfig.applyServerConfig(sent);
+            seatDuring = IdeomodConfig.getSeatRepeatInterval();
+            IdeomodConfig.restoreLocalConfig();
+            seatAfter = IdeomodConfig.getSeatRepeatInterval();
+            pushAfter = IdeomodConfig.getBasePushLimit();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            try {
+                if (original != null) java.nio.file.Files.write(file, original);
+                else java.nio.file.Files.deleteIfExists(file);
+            } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+            IdeomodConfig.reloadConfig(); // back to the run's own file
+        }
+        if (seatDuring != 37) helper.fail("the server's Seat repeat was not taken: " + seatDuring);
+        else if (seatAfter != 10) helper.fail("after leaving, the Seat repeat is " + seatAfter + ": the built-in 10 expected (the file is empty)");
+        else if (pushAfter != 12) helper.fail("after leaving, the push limit is " + pushAfter + ": the built-in 12 expected (the file is empty)");
+        else if (IdeomodConfig.getBasePushLimit() != CONFIGURED_PUSH_LIMIT) helper.fail("the run's own config did not come back: push limit " + IdeomodConfig.getBasePushLimit());
+        else helper.succeed();
+    }
+
+    // ==================== The same item over an occupied machine slot (2026-11-27) ====================
+
+    /**
+     * Clicking a machine's occupied slot with the same item in hand, or dragging that item across
+     * it, leaves the machine as it was set. Both make the menu set the slot again to what it
+     * already holds, which used to count as a change of item: the settings went back to their
+     * defaults (here a Repeater's delay of 3 and its input face) while the block state kept the
+     * old delay. Goes through the real menu clicks.
+     */
+    @GameTest(template = EMPTY)
+    public static void sameItemOverAnOccupiedMachineSlotChangesNothing(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(2, 1, 2);
+        helper.setBlock(pos, ModBlocks.MACHINE_BLOCK.get());
+        ((MachineFrameBlockEntity) helper.getBlockEntity(pos)).setItem(0, new ItemStack(Items.REPEATER));
+        if (!(helper.getBlockState(pos).getBlock() instanceof com.ideomancer.ideomod.block.machine.MachineRepeaterBlock)
+                || !(helper.getBlockEntity(pos) instanceof MachineFrameBlockEntity be)) { helper.fail("a repeater did not make a Machine Repeater", pos); return; }
+        be.setRepeaterDelay(3);
+        be.setInputFace(Direction.WEST);
+        Player player = helper.makeMockPlayer();
+        net.minecraft.world.inventory.AbstractContainerMenu menu = be.createMenu(1, player.getInventory(), player);
+        java.util.function.Supplier<String> wrong = () -> {
+            if (!(helper.getBlockEntity(pos) instanceof MachineFrameBlockEntity now)) return "the machine is gone";
+            if (now.getRepeaterDelay() != 3) return "the delay went from 3 to " + now.getRepeaterDelay();
+            if (now.getInputFace() != Direction.WEST) return "the input face went from west to " + now.getInputFace();
+            if (helper.getBlockState(pos).getValue(com.ideomancer.ideomod.block.machine.MachineRepeaterBlock.DELAY) != 3) return "the block state lost its delay";
+            if (!now.getItem(0).is(Items.REPEATER) || now.getItem(0).getCount() != 1) return "the slot holds " + now.getItem(0);
+            return null;
+        };
+
+        menu.setCarried(new ItemStack(Items.REPEATER, 2));
+        menu.clicked(0, 0, net.minecraft.world.inventory.ClickType.PICKUP, player);
+        String problem = wrong.get();
+        if (problem != null) { helper.fail("after a click with the same item: " + problem, pos); return; }
+
+        int free = 2; // the first slot of the player's inventory, after the machine's two
+        menu.clicked(-999, net.minecraft.world.inventory.AbstractContainerMenu.getQuickcraftMask(0, 0), net.minecraft.world.inventory.ClickType.QUICK_CRAFT, player);
+        menu.clicked(0, net.minecraft.world.inventory.AbstractContainerMenu.getQuickcraftMask(1, 0), net.minecraft.world.inventory.ClickType.QUICK_CRAFT, player);
+        menu.clicked(free, net.minecraft.world.inventory.AbstractContainerMenu.getQuickcraftMask(1, 0), net.minecraft.world.inventory.ClickType.QUICK_CRAFT, player);
+        menu.clicked(-999, net.minecraft.world.inventory.AbstractContainerMenu.getQuickcraftMask(2, 0), net.minecraft.world.inventory.ClickType.QUICK_CRAFT, player);
+        problem = wrong.get();
+        if (!menu.getSlot(free).getItem().is(Items.REPEATER)) helper.fail("the drag did not happen: nothing reached the inventory slot", pos);
+        else if (problem != null) helper.fail("after a drag with the same item: " + problem, pos);
+        else helper.succeed();
+    }
+
+    // ==================== A player's queued portal move is checked again (2026-11-27) ====================
+
+    /** A real server player (not in the player list) whose packets go nowhere, standing at a spot in the test. */
+    private static net.minecraft.server.level.ServerPlayer portalTestPlayer(GameTestHelper helper, net.minecraft.world.phys.Vec3 at) {
+        net.minecraft.server.level.ServerLevel level = helper.getLevel();
+        net.minecraft.server.level.ServerPlayer player = new net.minecraft.server.level.ServerPlayer(level.getServer(), level,
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "portal-test"));
+        new net.minecraft.server.network.ServerGamePacketListenerImpl(level.getServer(),
+                new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND), player);
+        net.minecraft.world.phys.Vec3 abs = helper.absoluteVec(at);
+        player.setPos(abs.x, abs.y, abs.z);
+        return player;
+    }
+
+    /**
+     * A player's move through a portal is queued to run after their movement packet, and on a busy
+     * server that can be up to three ticks later. A player who has stepped out of the portal by
+     * then, or died, is not sent through (here: not scattered by an unlinked portal); one who is
+     * still standing in it is. It used to check only that the player and the portal still existed.
+     * (Raw copper corners, which no other test uses: the tests of a batch share one world, and a
+     * ring with another test's corners links to that test's ring instead of staying unlinked.)
+     */
+    @GameTest(template = EMPTY, batch = "portals")
+    public static void queuedPortalMoveLeavesAPlayerWhoSteppedOutOrDied(GameTestHelper helper) {
+        buildPortalRing(helper, ModBlocks.COBBLED_ODDSTONE.get(), Blocks.RAW_COPPER_BLOCK);
+        if (!lightPortal(helper, 2, 1, 3)) { helper.fail("the portal did not light"); return; }
+        BlockPos portal = new BlockPos(3, 2, 3);
+        BlockPos abs = helper.absolutePos(portal);
+        net.minecraft.world.phys.Vec3 inside = new net.minecraft.world.phys.Vec3(3.5, 2.0, 3.5);
+        net.minecraft.server.level.ServerPlayer stays = portalTestPlayer(helper, inside);
+        net.minecraft.server.level.ServerPlayer stepsOut = portalTestPlayer(helper, inside);
+        net.minecraft.server.level.ServerPlayer dies = portalTestPlayer(helper, inside);
+        BlockState state = helper.getBlockState(portal);
+        for (net.minecraft.server.level.ServerPlayer p : List.of(stays, stepsOut, dies)) {
+            state.entityInside(helper.getLevel(), abs, p); // queues the move
+        }
+        net.minecraft.world.phys.Vec3 outside = helper.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2.0, 6.5));
+        stepsOut.setPos(outside.x, outside.y, outside.z);
+        dies.setHealth(0.0f);
+        net.minecraft.world.phys.Vec3 diedAt = dies.position();
+        helper.runAfterDelay(6, () -> {
+            if (stays.position().distanceTo(helper.absoluteVec(inside)) < 50) helper.fail("a player standing in the unlinked portal was not thrown out (nothing was tested)", portal);
+            else if (stepsOut.position().distanceTo(outside) > 1) helper.fail("a player who had stepped out of the portal was sent through all the same, to " + stepsOut.blockPosition(), portal);
+            else if (dies.position().distanceTo(diedAt) > 1) helper.fail("a player who had died was sent through all the same, to " + dies.blockPosition(), portal);
+            else helper.succeed();
+        });
+    }
+
+    // ==================== A pulse in flight and a cut in progress are saved (2026-11-27) ====================
+
+    /**
+     * A pulse on its way down a line of Tracks is saved with the Track holding it. The pulse is
+     * caught at the middle Track of a line; that Track's save data is then loaded into a Track at
+     * the head of a second line, with the tick the game would have saved for it, as when its chunk
+     * comes back from disk: the pulse goes on down the second line. Until 2026-11-27 the pulse was
+     * kept in a map in memory, the save had nothing of it, and it was lost.
+     */
+    @GameTest(template = EMPTY, batch = "tracks")
+    public static void trackPulseInFlightIsSavedWithItsTrack(GameTestHelper helper) {
+        trackLine(helper, 1, 3, 1, 1);
+        trackLine(helper, 3, 5, 1, 4);
+        BlockPos middle = new BlockPos(2, 1, 1), copy = new BlockPos(2, 1, 4);
+        helper.runAfterDelay(2, () -> helper.setBlock(0, 1, 1, Blocks.REDSTONE_BLOCK));
+        boolean[] caught = {false}, reached = {false};
+        helper.onEachTick(() -> {
+            if (trackPower(helper, 5, 1, 4) > 0) reached[0] = true;
+            if (caught[0] || !(helper.getBlockEntity(middle) instanceof MachineFrameBlockEntity be)) return;
+            net.minecraft.nbt.CompoundTag tag = be.saveWithFullMetadata();
+            if (!tag.contains("TrackPending")) return;
+            caught[0] = true;
+            helper.setBlock(copy, helper.getBlockState(middle));
+            helper.getBlockEntity(copy).load(tag);
+            helper.getLevel().scheduleTick(helper.absolutePos(copy), ModBlocks.MACHINE_TRACK.get(), 1);
+        });
+        helper.runAfterDelay(20, () -> {
+            if (!caught[0]) helper.fail("the save of a Track holding a pulse had nothing of the pulse in it", middle);
+            else if (!reached[0]) helper.fail("the pulse loaded back from the save did not go on down the line", new BlockPos(5, 1, 4));
+            else if (trackPower(helper, 5, 1, 4) != 0 || trackPower(helper, 2, 1, 4) != 0) helper.fail("the line stayed lit after the loaded pulse", copy);
+            else if (helper.getBlockEntity(copy).saveWithFullMetadata().contains("TrackPending")) helper.fail("the Track still holds the pulse it passed on", copy);
+            else helper.succeed();
+        });
+    }
+
+    /**
+     * A Drill's cut in progress is saved with the Drill. Stone takes a wooden pickaxe 23 ticks; 12
+     * ticks into the cut the Drill's block entity is saved and replaced by one loaded from that
+     * save, as when its chunk comes back from disk. The stone is gone about 11 ticks later, not 23:
+     * the cut went on from where it was. Until 2026-11-27 the cuts were kept in a map in memory
+     * and the save had nothing of them.
+     */
+    @GameTest(template = EMPTY)
+    public static void drillCutInProgressIsSavedWithItsDrill(GameTestHelper helper) {
+        BlockPos drill = new BlockPos(2, 2, 3), stone = new BlockPos(3, 2, 3);
+        helper.setBlock(stone, Blocks.STONE);
+        placeDrill(helper, drill, new ItemStack(Items.WOODEN_PICKAXE));
+        helper.runAfterDelay(2, () -> helper.setBlock(1, 2, 3, Blocks.REDSTONE_BLOCK));
+        boolean[] saved = {false};
+        helper.runAfterDelay(14, () -> {
+            net.minecraft.server.level.ServerLevel level = helper.getLevel();
+            BlockPos abs = helper.absolutePos(drill);
+            if (!(level.getBlockEntity(abs) instanceof MachineFrameBlockEntity be)) return;
+            net.minecraft.nbt.CompoundTag tag = be.saveWithFullMetadata();
+            if (!tag.contains("DrillCuts")) return;
+            saved[0] = true;
+            level.removeBlockEntity(abs);
+            level.setBlockEntity(BlockEntity.loadStatic(abs, level.getBlockState(abs), tag));
+        });
+        helper.runAfterDelay(20, () -> {
+            if (saved[0] && !helper.getBlockState(stone).is(Blocks.STONE)) helper.fail("the stone broke too soon after the Drill was loaded back", stone);
+        });
+        helper.runAfterDelay(31, () -> {
+            if (!saved[0]) helper.fail("the save of a Drill in the middle of a cut had nothing of the cut in it", drill);
+            else if (!helper.getBlockState(stone).isAir()) helper.fail("loaded back from its save, the Drill started the cut again from nothing", stone);
+            else if (helper.getBlockEntity(drill).saveWithFullMetadata().contains("DrillCuts")) helper.fail("the Drill's save still holds a cut that is done", drill);
+            else helper.succeed();
+        });
+    }
+
+    // ==================== Things kept too long: a pipe's input face, a resolved move, the tab's list (2026-11-27) ====================
+
+    /**
+     * The face an item is put into a Machine Pipe through belongs to that pipe and that insert. An
+     * insert that is only tried (simulated) used to leave its face behind for the whole thread, and
+     * the next pipe given an item, whichever it was, took it as the side its item came in by.
+     */
+    @GameTest(template = EMPTY)
+    public static void pipeInputFaceIsNotLeftBehindOrTakenByAnotherPipe(GameTestHelper helper) {
+        BlockPos a = new BlockPos(1, 1, 1), b = new BlockPos(4, 1, 4), c = new BlockPos(1, 1, 4);
+        for (BlockPos pos : List.of(a, b, c)) helper.setBlock(pos, ModBlocks.MACHINE_PIPE.get());
+        var pipeA = (com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity) helper.getBlockEntity(a);
+        var pipeB = (com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity) helper.getBlockEntity(b);
+        var pipeC = (com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity) helper.getBlockEntity(c);
+        int transit = com.ideomancer.ideomod.block.machine.MachinePipeBlockEntity.TRANSIT_SLOT;
+        var westOfA = pipeA.getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.ITEM_HANDLER, Direction.WEST).orElse(null);
+        var northOfC = pipeC.getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.ITEM_HANDLER, Direction.NORTH).orElse(null);
+        if (westOfA == null || northOfC == null) { helper.fail("no item handler on a Machine Pipe", a); return; }
+
+        if (!westOfA.insertItem(0, new ItemStack(Items.COBBLESTONE), true).isEmpty()) { helper.fail("a tried insert into an empty pipe was refused", a); return; }
+        pipeB.setItem(transit, new ItemStack(Items.COBBLESTONE));
+        if (pipeB.getLastInputFace() != null) { helper.fail("a pipe took the face of an insert tried on another pipe: " + pipeB.getLastInputFace(), b); return; }
+
+        westOfA.insertItem(0, new ItemStack(Items.COBBLESTONE), true);
+        pipeA.setItem(transit, new ItemStack(Items.COBBLESTONE));
+        if (pipeA.getLastInputFace() != null) { helper.fail("an insert that was only tried left its face behind: " + pipeA.getLastInputFace(), a); return; }
+
+        if (!northOfC.insertItem(0, new ItemStack(Items.COBBLESTONE), false).isEmpty()) { helper.fail("a real insert into an empty pipe was refused", c); return; }
+        if (pipeC.getLastInputFace() != Direction.NORTH) helper.fail("a real insert through the north face was noted as " + pipeC.getLastInputFace(), c);
+        else helper.succeed();
+    }
+
+    /**
+     * A move made by the mod's own mover (Tracks, Repulsers, Machine Pistons) leaves no resolved
+     * move recorded on the thread. The record is for vanilla's piston code, which takes it at once;
+     * the mover read its own result and never took it, so it stayed, holding its world.
+     */
+    @GameTest(template = EMPTY)
+    public static void ownMoverLeavesNoResolvedMoveBehind(GameTestHelper helper) {
+        BlockPos pusher = new BlockPos(1, 1, 2), moved = new BlockPos(2, 1, 2);
+        helper.setBlock(pusher, Blocks.IRON_BLOCK);
+        helper.setBlock(moved, Blocks.STONE);
+        com.ideomancer.ideomod.block.movement.ResolvedMoves.take(); // whatever an earlier test's piston left
+        BlockPos step = helper.absolutePos(moved).subtract(helper.absolutePos(pusher));
+        Direction toward = Direction.getNearest(step.getX(), step.getY(), step.getZ());
+        boolean went = com.ideomancer.ideomod.block.movement.BlockMoveHelper.moveBlockAt(
+                helper.getLevel(), helper.absolutePos(pusher), helper.absolutePos(moved), toward);
+        if (!went) helper.fail("the block was not moved (nothing was tested)", moved);
+        else if (com.ideomancer.ideomod.block.movement.ResolvedMoves.take() != null) helper.fail("the mover left its resolved move, and its world, recorded on the thread", moved);
+        else helper.succeed();
+    }
+
+    /**
+     * The Framed Blocks tab's list of frameable blocks is made again after tags are loaded or
+     * received. Nothing used to empty it: the tab kept the first world's list for the session.
+     * (Server side this can only show that the list is let go of; the tab itself is the client's.)
+     */
+    @GameTest(template = EMPTY)
+    public static void frameableListIsLetGoWhenTagsAreUpdated(GameTestHelper helper) {
+        try {
+            java.lang.reflect.Field cache = com.ideomancer.ideomod.registry.ModCreativeTabs.class.getDeclaredField("cachedFrameableBlocks");
+            cache.setAccessible(true);
+            cache.set(null, new ArrayList<Block>()); // a list from "the world before"
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(
+                    new net.minecraftforge.event.TagsUpdatedEvent(helper.getLevel().registryAccess(), false, false));
+            Object after = cache.get(null);
+            cache.set(null, null);
+            if (after != null) helper.fail("the tab's list of frameable blocks was kept through a tag update");
+            else helper.succeed();
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
 }

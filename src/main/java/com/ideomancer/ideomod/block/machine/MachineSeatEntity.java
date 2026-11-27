@@ -45,6 +45,7 @@ public class MachineSeatEntity extends Entity {
     public static final double SEAT_HEIGHT = 0.25;
 
     private static final String TAG_ANCHOR = "Anchor";
+    private static final String TAG_MOVING_TO = "MovingTo";
 
     /** Keys, in order: forward, back, left, right, jump. */
     private static final int KEYS = 5;
@@ -69,12 +70,18 @@ public class MachineSeatEntity extends Entity {
         return seat;
     }
 
-    /** The seat belonging to the Machine Seat at pos, if there is one. */
+    /**
+     * The seat belonging to the Machine Seat at pos, if there is one. A seat whose block is being
+     * moved to pos belongs to it too: the block lands a moment before the seat takes pos as its
+     * anchor (on the seat's next tick), and a click in between used to find no seat and make a
+     * second one for the same block.
+     */
     @Nullable
     public static MachineSeatEntity findAt(Level level, BlockPos pos) {
-        List<MachineSeatEntity> seats = level.getEntitiesOfClass(MachineSeatEntity.class, new AABB(pos).inflate(0.5));
+        List<MachineSeatEntity> seats = level.getEntitiesOfClass(MachineSeatEntity.class, new AABB(pos).inflate(1.0));
         for (MachineSeatEntity seat : seats) {
-            if (seat.anchor.equals(pos) && !seat.isRemoved()) return seat;
+            if (seat.isRemoved()) continue;
+            if (seat.movingTo != null ? seat.movingTo.equals(pos) : seat.anchor.equals(pos)) return seat;
         }
         return null;
     }
@@ -134,9 +141,14 @@ public class MachineSeatEntity extends Entity {
                 return true;
             }
             PistonMovingBlockEntity moving = movingSeatAt(this.movingTo);
-            if (moving == null) return false;
-            placeAt(seatPos(this.movingTo).add(moving.getXOff(1.0f), moving.getYOff(1.0f), moving.getZOff(1.0f)));
-            return true;
+            if (moving != null) {
+                placeAt(seatPos(this.movingTo).add(moving.getXOff(1.0f), moving.getYOff(1.0f), moving.getZOff(1.0f)));
+                return true;
+            }
+            // Neither there nor on its way there: a seat back from a save (its rider logged out
+            // mid-move) whose block landed and has set off again. Look for it from where it landed.
+            this.anchor = this.movingTo;
+            this.movingTo = null;
         }
         // The block has left the anchor: find it moving into a neighbouring position.
         for (Direction dir : Direction.values()) {
@@ -263,10 +275,15 @@ public class MachineSeatEntity extends Entity {
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         this.anchor = BlockPos.of(tag.getLong(TAG_ANCHOR));
+        // Where the block was being moved to when the seat was saved (with its rider, who logged
+        // out mid-move): without it the seat came back knowing only the place the block had left,
+        // and put its rider off there.
+        this.movingTo = tag.contains(TAG_MOVING_TO) ? BlockPos.of(tag.getLong(TAG_MOVING_TO)) : null;
     }
 
     @Override
     protected void addAdditionalSaveData(CompoundTag tag) {
         tag.putLong(TAG_ANCHOR, this.anchor.asLong());
+        if (this.movingTo != null) tag.putLong(TAG_MOVING_TO, this.movingTo.asLong());
     }
 }

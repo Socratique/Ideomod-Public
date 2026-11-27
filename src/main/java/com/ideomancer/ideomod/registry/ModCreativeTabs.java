@@ -10,6 +10,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
+import net.minecraftforge.event.TagsUpdatedEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.RegistryObject;
 
@@ -23,24 +26,43 @@ import java.util.List;
  */
 public class ModCreativeTabs {
 
-    private static List<Block> cachedFrameableBlocks = null;
+    /**
+     * The blocks in the frameable tag, for the Framed Blocks tab. It follows the tags of the world
+     * being played: emptied whenever tags are loaded or received (below) and when a world is left
+     * (ClientConfigEvents). Until 2026-11-27 nothing emptied it, so the tab kept the first world's
+     * list for the whole session. Read on the client thread, emptied from the server thread too.
+     */
+    private static volatile List<Block> cachedFrameableBlocks = null;
 
     private static List<Block> getFrameableBlocks() {
-        if (cachedFrameableBlocks == null) {
-            cachedFrameableBlocks = new ArrayList<>();
+        List<Block> blocks = cachedFrameableBlocks;
+        if (blocks == null) {
+            blocks = new ArrayList<>();
             for (Block block : BuiltInRegistries.BLOCK) {
                 if (FrameabilityHelper.isFrameable(block)) {
-                    cachedFrameableBlocks.add(block);
+                    blocks.add(block);
                 }
             }
-            Ideomod.LOGGER.debug("[ModCreativeTabs] Cached {} frameable blocks", cachedFrameableBlocks.size());
+            cachedFrameableBlocks = blocks;
+            Ideomod.LOGGER.debug("[ModCreativeTabs] Cached {} frameable blocks", blocks.size());
         }
-        return cachedFrameableBlocks;
+        return blocks;
     }
 
     public static void invalidateCache() {
         cachedFrameableBlocks = null;
         Ideomod.LOGGER.debug("[ModCreativeTabs] Frameable blocks cache invalidated");
+    }
+
+    /** Tags loaded (a world started, /reload) or received from a server: the list is made again when next asked for. */
+    @Mod.EventBusSubscriber(modid = Ideomod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
+    public static final class TagEvents {
+        private TagEvents() {}
+
+        @SubscribeEvent
+        public static void onTagsUpdated(TagsUpdatedEvent event) {
+            invalidateCache();
+        }
     }
 
     public static final DeferredRegister<CreativeModeTab> CREATIVE_TABS = 
