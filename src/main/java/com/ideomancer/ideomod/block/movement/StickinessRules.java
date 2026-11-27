@@ -40,7 +40,8 @@ import com.ideomancer.ideomod.block.machine.MachineFrameBlock;
  *    Used for blocks whose stickiness depends on push direction.
  *    If any rule returns true, the block acts non-sticky for this push.
  * 
- * Our mixin in PistonStructureResolver checks both rule types.
+ * Both rule types are asked through the stickiness system ({@link Stickiness}), which is what
+ * the piston mixin and everything else calls. This class is only the list of rules.
  * 
  * NOTE: This class lives in the block.movement package, NOT the mixin
  * package. The mixin system locks down its package - no regular classes

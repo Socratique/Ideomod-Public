@@ -1,5 +1,6 @@
 package com.ideomancer.ideomod.block;
 
+import com.ideomancer.ideomod.block.movement.StickyBlock;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.block.Block;
@@ -42,7 +43,7 @@ import net.minecraft.world.level.block.state.StateDefinition;
  * 
  * Only TRUE mutual exclusions (slime, honey) are hard-blocked here.
  */
-public class OddSlimeBlock extends DirectionalBlock {
+public class OddSlimeBlock extends DirectionalBlock implements StickyBlock {
 
     public OddSlimeBlock(Properties properties) {
         super(properties);
@@ -70,7 +71,7 @@ public class OddSlimeBlock extends DirectionalBlock {
     // ========================================================================
 
     @Override
-    public boolean isStickyBlock(BlockState state) {
+    public boolean isSticky(BlockState state) {
         return true;
     }
 
@@ -82,7 +83,7 @@ public class OddSlimeBlock extends DirectionalBlock {
      *   - Grab immunity (Odd Slime can't grab Oddstone back, etc.)
      */
     @Override
-    public boolean canStickTo(BlockState state, BlockState other) {
+    public boolean sticksTo(BlockState state, BlockState other) {
         // Mutual exclusion with vanilla slime (never stick, period)
         if (other.getBlock() instanceof SlimeBlock) return false;
         // Mutual exclusion with honey (never stick, period)

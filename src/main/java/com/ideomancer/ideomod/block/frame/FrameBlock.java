@@ -1,5 +1,6 @@
 package com.ideomancer.ideomod.block.frame;
 
+import com.ideomancer.ideomod.block.movement.StickyBlock;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -36,7 +37,7 @@ import com.ideomancer.ideomod.block.machine.MachineFrameBlock;
  *
  * Written by Claude, directed and guided by The Ideomancer.
  */
-public class FrameBlock extends Block implements IFrameBlock, SimpleWaterloggedBlock {
+public class FrameBlock extends Block implements IFrameBlock, SimpleWaterloggedBlock, StickyBlock {
 
     public static final BooleanProperty ACTIVE = com.ideomancer.ideomod.block.ModBlockStateProperties.ACTIVE;
     public static final BooleanProperty WATERLOGGED = BlockStateProperties.WATERLOGGED;
@@ -100,12 +101,12 @@ public class FrameBlock extends Block implements IFrameBlock, SimpleWaterloggedB
     // ========================================================================
 
     @Override
-    public boolean isStickyBlock(BlockState state) {
+    public boolean isSticky(BlockState state) {
         return state.getValue(ACTIVE);
     }
 
     @Override
-    public boolean canStickTo(BlockState state, BlockState other) {
+    public boolean sticksTo(BlockState state, BlockState other) {
         Block otherBlock = other.getBlock();
 
         // --- Frame family: same-material match, both must be active ---

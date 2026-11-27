@@ -1,7 +1,8 @@
 package com.ideomancer.ideomod.block;
 
+import com.ideomancer.ideomod.block.movement.StickyBlock;
+import com.ideomancer.ideomod.block.movement.Stickiness;
 import com.ideomancer.ideomod.block.frame.FramedBlock;
-import com.ideomancer.ideomod.block.movement.StickyType;
 import com.ideomancer.ideomod.config.IdeomodConfig;
 import com.ideomancer.ideomod.registry.ModBlocks;
 import net.minecraft.core.BlockPos;
@@ -43,7 +44,7 @@ import org.jetbrains.annotations.Nullable;
  *
  * Updated by Claude, directed and guided by The Ideomancer.
  */
-public class OddstoneBlock extends Block implements ISympathetic {
+public class OddstoneBlock extends Block implements ISympathetic, StickyBlock {
 
     public static final String CHANNEL = "oddstone";
 
@@ -128,7 +129,7 @@ public class OddstoneBlock extends Block implements ISympathetic {
     // ========================================================================
 
     @Override
-    public boolean isStickyBlock(BlockState state) {
+    public boolean isSticky(BlockState state) {
         return true;
     }
 
@@ -149,9 +150,8 @@ public class OddstoneBlock extends Block implements ISympathetic {
      * by StickinessRules grab immunity rules registered in Ideomod.java.
      */
     @Override
-    public boolean canStickTo(BlockState state, BlockState other) {
-        StickyType otherType = StickyType.of(other);
-        return StickyType.ODDSTONE.canGrab(otherType) && otherType != StickyType.NONE;
+    public boolean sticksTo(BlockState state, BlockState other) {
+        return Stickiness.oddstoneSticksTo(other);
     }
 
     // ========================================================================

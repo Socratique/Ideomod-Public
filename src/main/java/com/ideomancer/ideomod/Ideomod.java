@@ -218,6 +218,7 @@ public class Ideomod {
         // DIRECTIONAL RULES
         // ================================================================
 
+        // Odd Slime is sticky only when pushed the way it faces.
         StickinessRules.registerDirectionalRule(
                 (state, pushDirection) -> {
                     if (!(state.getBlock() instanceof OddSlimeBlock)) return false;
@@ -225,7 +226,16 @@ public class Ideomod {
                 }
         );
 
-        LOGGER.info("Registered stickiness rules: 4 grab immunity + 1 directional");
+        // So is a framed Odd Slime. (Until 2026-11-27 this one was written out in the piston mixin.)
+        StickinessRules.registerDirectionalRule(
+                (state, pushDirection) -> {
+                    if (!(state.getBlock() instanceof FramedBlock)) return false;
+                    if (state.getValue(FramedBlock.INNER_STICKY) != FramedBlock.STICKY_ODD_SLIME) return false;
+                    return pushDirection != state.getValue(FramedBlock.FACING);
+                }
+        );
+
+        LOGGER.info("Registered stickiness rules: 5 grab immunity + 2 directional");
     }
 
     private void registerStructureDefinitions() {

@@ -1,6 +1,7 @@
 package com.ideomancer.ideomod.block;
 
-import com.ideomancer.ideomod.block.movement.StickyType;
+import com.ideomancer.ideomod.block.movement.StickyBlock;
+import com.ideomancer.ideomod.block.movement.Stickiness;
 import com.ideomancer.ideomod.config.IdeomodConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
@@ -31,7 +32,7 @@ import org.jetbrains.annotations.Nullable;
  *
  * Written by Claude, directed and guided by The Ideomancer.
  */
-public class CobbledOddstoneBlock extends Block implements ISympathetic {
+public class CobbledOddstoneBlock extends Block implements ISympathetic, StickyBlock {
 
     public static final String CHANNEL = "cobbled_oddstone";
 
@@ -74,14 +75,13 @@ public class CobbledOddstoneBlock extends Block implements ISympathetic {
     // ========================================================================
 
     @Override
-    public boolean isStickyBlock(BlockState state) {
+    public boolean isSticky(BlockState state) {
         return true;
     }
 
     @Override
-    public boolean canStickTo(BlockState state, BlockState other) {
-        StickyType otherType = StickyType.of(other);
-        return StickyType.ODDSTONE.canGrab(otherType) && otherType != StickyType.NONE;
+    public boolean sticksTo(BlockState state, BlockState other) {
+        return Stickiness.oddstoneSticksTo(other);
     }
 
     // ========================================================================

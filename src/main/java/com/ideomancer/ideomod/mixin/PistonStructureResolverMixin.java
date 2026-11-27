@@ -8,7 +8,7 @@ import com.ideomancer.ideomod.block.machine.MachineDrillBlock;
 import com.ideomancer.ideomod.block.machine.MachineFrameBlock;
 import com.ideomancer.ideomod.block.piston.RangedPistonFlags;
 import com.ideomancer.ideomod.block.movement.MovementScanHelper;
-import com.ideomancer.ideomod.block.movement.StickinessRules;
+import com.ideomancer.ideomod.block.movement.Stickiness;
 import com.ideomancer.ideomod.config.IdeomodConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -56,9 +56,6 @@ public abstract class PistonStructureResolverMixin {
 
     @Unique
     private static final ThreadLocal<Integer> ideomod$branchDepth = ThreadLocal.withInitial(() -> 0);
-
-    @Unique
-    private static final ThreadLocal<Boolean> ideomod$firstCanStickToCall = ThreadLocal.withInitial(() -> true);
 
     // ====================================================================
     // FEATURE 4: RANGED PISTON START POSITION REDIRECT
@@ -158,8 +155,6 @@ public abstract class PistonStructureResolverMixin {
     private void ideomod$enterBranching(CallbackInfoReturnable<Boolean> cir) {
         ideomod$branchDepth.set(ideomod$branchDepth.get() + 1);
         ideomod$inBranching.set(true);
-        // Defensive reset for call-pair toggle too
-        ideomod$firstCanStickToCall.set(true);
     }
 
     @Inject(method = "addBranchingBlocks", at = @At("RETURN"))
@@ -170,9 +165,20 @@ public abstract class PistonStructureResolverMixin {
     }
 
     // ====================================================================
-    // FEATURE 1A + 2A: ONE-WAY & DIRECTIONAL STICKINESS -- SIDEWAYS GRABS
+    // FEATURE 1 + 2: STICKINESS (one-way grabs, direction-dependent stickiness)
     // ====================================================================
+    //
+    // The rules are not here. They are in the stickiness system (block.movement.Stickiness); this
+    // mixin only asks it, at the two places where the game decides that one block takes another
+    // along. The game has already asked both blocks whether they agree to stick (the loader's
+    // hooks, which our blocks answer from the same system); what is added here are the pair rules
+    // those hooks cannot express: who is doing the grabbing, and which way the push goes.
 
+    /**
+     * A block grabbed from the side. Vanilla calls addBlockLine(neighbour, direction) for each
+     * neighbour a moving sticky block agrees to stick to; returning true here leaves that
+     * neighbour where it is without failing the move.
+     */
     @Inject(method = "addBlockLine", at = @At("HEAD"), cancellable = true)
     private void ideomod$blockOneWayGrabs(BlockPos pos, Direction dir,
                                            CallbackInfoReturnable<Boolean> cir) {
@@ -189,7 +195,7 @@ public abstract class PistonStructureResolverMixin {
             }
         }
 
-        // --- One-way stickiness checks only apply during branching ---
+        // --- The pair rules only apply to sideways grabs, i.e. during branching ---
         if (!ideomod$inBranching.get()) return;
 
         BlockPos grabberPos = pos.relative(dir.getOpposite());
@@ -200,28 +206,9 @@ public abstract class PistonStructureResolverMixin {
 
         if (neighborState.isAir()) return;
 
-        if (grabberState.isStickyBlock()) {
-            // Standard directional check (covers real Odd Slime via registered rule)
-            if (StickinessRules.isDirectionalGrabBlocked(grabberState, this.pushDirection)) {
-                if (!ideomod$wouldFrameStickinessAllow(grabberState, neighborState)) {
-                    cir.setReturnValue(true);
-                    return;
-                }
-            }
-
-            // Framed Odd Slime directional check (not registered as a rule)
-            if (ideomod$isFramedOddSlimeDirectionallyBlocked(grabberState)) {
-                if (!ideomod$wouldFrameStickinessAllow(grabberState, neighborState)) {
-                    cir.setReturnValue(true);
-                    return;
-                }
-            }
-
-            // Standard grab immunity check
-            if (StickinessRules.isGrabBlocked(grabberState, neighborState)) {
-                cir.setReturnValue(true);
-                return;
-            }
+        if (Stickiness.refusesSidewaysGrab(grabberState, neighborState, this.pushDirection)) {
+            cir.setReturnValue(true);
+            return;
         }
 
         // --- A Drill in the middle of a cut holds what is stuck to it ---
@@ -243,7 +230,8 @@ public abstract class PistonStructureResolverMixin {
     /**
      * The same for a cutting Drill straight behind a block of the group (on the side the group is
      * moving away from): vanilla's walk back along the line stops at a block that cannot be moved
-     * and leaves it standing. If the block in front of it sticks to it, the Drill anchors the group.
+     * and leaves it standing. If the block in front of it would pull it along (the stickiness
+     * system's own answer for a line pair), the Drill anchors the group.
      */
     @Unique
     private boolean ideomod$hasCuttingDrillBehind() {
@@ -253,101 +241,29 @@ public abstract class PistonStructureResolverMixin {
             if (this.toPush.contains(behind)) continue;
             BlockState drill = this.level.getBlockState(behind);
             if (!ideomod$isCuttingDrill(drill)) continue;
-            BlockState pushed = this.level.getBlockState(pushedPos);
-            if (pushed.isStickyBlock() && pushed.canStickTo(drill) && drill.canStickTo(pushed)
-                    && !StickinessRules.isGrabBlocked(pushed, drill)) {
+            if (Stickiness.pullsAlong(this.level.getBlockState(pushedPos), drill, this.pushDirection)) {
                 return true;
             }
         }
         return false;
     }
 
-    // ====================================================================
-    // FEATURE 1B + 2B: STICKINESS RULES -- CHAIN COHESION (BACKWARD WALK)
-    // ====================================================================
-
+    /**
+     * The block behind in a line. Vanilla walks back from a moving sticky block and takes the
+     * next block along when both agree: {@code oldState.canStickTo(blockstate) &&
+     * blockstate.canStickTo(oldState)}. This takes the place of the first of the two calls only
+     * (the moving block asked about the one behind it): it makes the same call and adds the pair
+     * rules to its answer. The second call is left as the game wrote it.
+     *
+     * On the 1.21.1 line this is a MixinExtras @WrapOperation, which stacks with another mod's
+     * hook on the same call. Forge 1.20.1 does not ship MixinExtras (it would have to be packed
+     * into the jar by the build file), so here it is a plain @Redirect.
+     */
     @Redirect(method = "addBlockLine",
-              at = @At(value = "INVOKE",
+              at = @At(value = "INVOKE", ordinal = 0,
                        target = "Lnet/minecraft/world/level/block/state/BlockState;canStickTo(Lnet/minecraft/world/level/block/state/BlockState;)Z"))
-    private boolean ideomod$checkCanStickToWithRules(BlockState self, BlockState other) {
-        boolean isFirstCall = ideomod$firstCanStickToCall.get();
-        ideomod$firstCanStickToCall.set(!isFirstCall);
-
-        // First: respect the original canStickTo result
-        if (!self.canStickTo(other)) {
-            if (isFirstCall) {
-                ideomod$firstCanStickToCall.set(true);
-            }
-            return false;
-        }
-
-        // --- Directional checks (apply on BOTH calls) ---
-        if (StickinessRules.isDirectionalGrabBlocked(self, this.pushDirection)) {
-            if (!ideomod$wouldFrameStickinessAllow(self, other)) {
-                if (isFirstCall) ideomod$firstCanStickToCall.set(true);
-                return false;
-            }
-        }
-        if (ideomod$isFramedOddSlimeDirectionallyBlocked(self)) {
-            if (!ideomod$wouldFrameStickinessAllow(self, other)) {
-                if (isFirstCall) ideomod$firstCanStickToCall.set(true);
-                return false;
-            }
-        }
-        if (StickinessRules.isDirectionalGrabBlocked(other, this.pushDirection)) {
-            if (!ideomod$wouldFrameStickinessAllow(other, self)) {
-                if (isFirstCall) ideomod$firstCanStickToCall.set(true);
-                return false;
-            }
-        }
-        if (ideomod$isFramedOddSlimeDirectionallyBlocked(other)) {
-            if (!ideomod$wouldFrameStickinessAllow(other, self)) {
-                if (isFirstCall) ideomod$firstCanStickToCall.set(true);
-                return false;
-            }
-        }
-
-        // --- Grab immunity (FIRST CALL ONLY) ---
-        if (isFirstCall) {
-            if (StickinessRules.isGrabBlocked(self, other)) {
-                ideomod$firstCanStickToCall.set(true);
-                return false;
-            }
-        }
-
-        // Reset toggle
-        if (!isFirstCall) {
-            ideomod$firstCanStickToCall.set(true);
-        }
-
-        return true;
-    }
-
-    // ====================================================================
-    // FRAMED ODD SLIME HELPERS
-    // ====================================================================
-
-    @Unique
-    private boolean ideomod$isFramedOddSlimeDirectionallyBlocked(BlockState state) {
-        if (!(state.getBlock() instanceof FramedBlock)) return false;
-        if (state.getValue(FramedBlock.INNER_STICKY) != FramedBlock.STICKY_ODD_SLIME) return false;
-        Direction facing = state.getValue(FramedBlock.FACING);
-        return !this.pushDirection.equals(facing);
-    }
-
-    @Unique
-    private boolean ideomod$wouldFrameStickinessAllow(BlockState grabberState, BlockState neighborState) {
-        if (!(grabberState.getBlock() instanceof FramedBlock framedBlock)) return false;
-        if (!grabberState.getValue(FramedBlock.ACTIVE)) return false;
-
-        if (neighborState.getBlock() instanceof IFrameBlock otherFrame) {
-            // Same frame material only — no cross-material mediation
-            return otherFrame.getFrameMaterial() == framedBlock.getFrameMaterial();
-        }
-
-        if (MachineFrameBlock.isMachineFamily(neighborState.getBlock())) return true;
-
-        return false;
+    private boolean ideomod$linePairRules(BlockState front, BlockState behind) {
+        return front.canStickTo(behind) && !Stickiness.refusesLinePair(front, behind, this.pushDirection);
     }
 
     // ====================================================================
@@ -497,8 +413,8 @@ public abstract class PistonStructureResolverMixin {
                     && !neighborState.getValue(FramedBlock.ACTIVE)) continue;
 
                 // Check frame stickiness in both directions
-                if (ideomod$wouldFrameStickinessAllow(pushedState, neighborState)
-                    || ideomod$wouldFrameStickinessAllow(neighborState, pushedState)) {
+                if (Stickiness.frameHolds(pushedState, neighborState)
+                    || Stickiness.frameHolds(neighborState, pushedState)) {
                     return true;
                 }
 

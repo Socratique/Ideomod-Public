@@ -273,9 +273,7 @@ public class MovementScanHelper {
                 BlockState adjacentState = level.getBlockState(adjacentPos);
 
                 // Standard stickiness check (both directions)
-                if (adjacentState.isStickyBlock()
-                        && adjacentState.canStickTo(state)
-                        && state.canStickTo(adjacentState)) {
+                if (Stickiness.isSticky(adjacentState) && Stickiness.stickTogether(adjacentState, state)) {
                     stuckToGroup = true;
                     break;
                 }
@@ -292,7 +290,7 @@ public class MovementScanHelper {
             settled.add(pos);
             count++;
 
-            if (state.isStickyBlock()) {
+            if (Stickiness.isSticky(state)) {
                 for (Direction dir : Direction.values()) {
                     BlockPos neighbor = pos.relative(dir);
                     // Only queue if not already settled (in group or air)

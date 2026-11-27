@@ -1,5 +1,6 @@
 package com.ideomancer.ideomod.block.machine;
 
+import com.ideomancer.ideomod.block.movement.StickyBlock;
 import com.ideomancer.ideomod.block.frame.FrameActivation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
@@ -50,7 +51,7 @@ import java.util.List;
  *
  * Written by Claude, directed and guided by The Ideomancer.
  */
-public abstract class AbstractMachineBlock extends Block implements EntityBlock, IMachineFamily {
+public abstract class AbstractMachineBlock extends Block implements EntityBlock, IMachineFamily, StickyBlock {
 
     /** Default GUI content height for specializations with no custom controls. */
     public static final int DEFAULT_GUI_CONTENT_HEIGHT = 53;
@@ -194,12 +195,12 @@ public abstract class AbstractMachineBlock extends Block implements EntityBlock,
     // ========================================================================
 
     @Override
-    public boolean isStickyBlock(BlockState state) {
+    public boolean isSticky(BlockState state) {
         return true;
     }
 
     @Override
-    public boolean canStickTo(BlockState state, BlockState other) {
+    public boolean sticksTo(BlockState state, BlockState other) {
         return IMachineFamily.canMachineFamilyStickTo(getMachineType(), other);
     }
 

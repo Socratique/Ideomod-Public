@@ -6230,4 +6230,148 @@ helper.runAfterDelay(60, () -> {
             else helper.succeed();
         } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
+
+    // ==================== The stickiness system (1.21.1 line 2026-11-24, this line 2026-11-27) ====================
+
+    /**
+     * Stickiness has one authority (block.movement.Stickiness). The loader's two hooks, which the
+     * game's piston code and other mods call, must say exactly what the system says: checked for
+     * the states of every block of ours against a spread of neighbours. A block that answers the
+     * hooks itself instead of implementing StickyBlock fails here. Also holds a few of the
+     * system's whole answers, so the one-call questions stay true to the rules.
+     */
+    @GameTest(template = EMPTY)
+    public static void stickinessSystemAndLoaderHooksAgree(GameTestHelper helper) {
+        java.util.List<Block> ours = new java.util.ArrayList<>();
+        for (Block block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+            if (net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getNamespace().equals(Ideomod.MOD_ID)) ours.add(block);
+        }
+        java.util.function.BiFunction<Block, Integer, java.util.List<BlockState>> sample = (block, cap) -> {
+            java.util.List<BlockState> all = block.getStateDefinition().getPossibleStates();
+            if (all.size() <= cap) return all;
+            java.util.List<BlockState> some = new java.util.ArrayList<>();
+            int step = all.size() / cap + 1;
+            if (step % 2 == 0) step++;            // an odd step walks through every property's values
+            for (int i = 0; i < all.size(); i += step) some.add(all.get(i));
+            return some;
+        };
+        java.util.List<BlockState> neighbours = new java.util.ArrayList<>(java.util.List.of(
+                Blocks.SLIME_BLOCK.defaultBlockState(), Blocks.HONEY_BLOCK.defaultBlockState(),
+                Blocks.STONE.defaultBlockState(), Blocks.OBSIDIAN.defaultBlockState(), Blocks.AIR.defaultBlockState()));
+        for (Block block : ours) neighbours.addAll(sample.apply(block, 24));
+
+        java.util.List<String> problems = new java.util.ArrayList<>();
+        int stickyBlocks = 0;
+        long pairs = 0;
+        for (Block block : ours) {
+            boolean ourInterface = block instanceof com.ideomancer.ideomod.block.movement.StickyBlock;
+            if (ourInterface) stickyBlocks++;
+            String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getPath();
+            for (BlockState state : sample.apply(block, 512)) {
+                if (state.isStickyBlock() != com.ideomancer.ideomod.block.movement.Stickiness.isSticky(state)) {
+                    problems.add(name + ": the loader's hook and the system disagree on whether it is sticky");
+                    break;
+                }
+                if (!ourInterface && state.isStickyBlock()) {
+                    problems.add(name + " is sticky but is not a StickyBlock");
+                    break;
+                }
+                boolean bad = false;
+                for (BlockState other : neighbours) {
+                    pairs++;
+                    if (state.canStickTo(other) != com.ideomancer.ideomod.block.movement.Stickiness.sticksTo(state, other)) {
+                        problems.add(name + ": the loader's hook and the system disagree on sticking to " + other.getBlock());
+                        bad = true;
+                        break;
+                    }
+                }
+                if (bad) break;
+            }
+        }
+        if (stickyBlocks < 10) problems.add("only " + stickyBlocks + " blocks of ours are StickyBlocks");
+
+        // vanilla blocks go through the loader, and keep vanilla's rule
+        BlockState slime = Blocks.SLIME_BLOCK.defaultBlockState(), honey = Blocks.HONEY_BLOCK.defaultBlockState();
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState oddstone = ModBlocks.ODDSTONE.get().defaultBlockState();
+        BlockState oddSlimeNorth = ModBlocks.ODD_SLIME.get().defaultBlockState()
+                .setValue(com.ideomancer.ideomod.block.OddSlimeBlock.FACING, Direction.NORTH);
+        record Case(String what, boolean expected, boolean actual) {}
+        java.util.List<Case> cases = java.util.List.of(
+                new Case("slime is sticky", true, com.ideomancer.ideomod.block.movement.Stickiness.isSticky(slime)),
+                new Case("stone is sticky", false, com.ideomancer.ideomod.block.movement.Stickiness.isSticky(stone)),
+                new Case("slime and honey stick together", false, com.ideomancer.ideomod.block.movement.Stickiness.stickTogether(slime, honey)),
+                new Case("slime grabs stone", true, com.ideomancer.ideomod.block.movement.Stickiness.grabsSideways(slime, stone, Direction.NORTH)),
+                new Case("stone grabs slime", false, com.ideomancer.ideomod.block.movement.Stickiness.grabsSideways(stone, slime, Direction.NORTH)),
+                new Case("Oddstone grabs slime", true, com.ideomancer.ideomod.block.movement.Stickiness.grabsSideways(oddstone, slime, Direction.NORTH)),
+                new Case("slime grabs Oddstone", false, com.ideomancer.ideomod.block.movement.Stickiness.grabsSideways(slime, oddstone, Direction.NORTH)),
+                new Case("slime pulls Oddstone along behind it", false, com.ideomancer.ideomod.block.movement.Stickiness.pullsAlong(slime, oddstone, Direction.NORTH)),
+                new Case("Oddstone pulls slime along behind it", true, com.ideomancer.ideomod.block.movement.Stickiness.pullsAlong(oddstone, slime, Direction.NORTH)),
+                new Case("Oddstone grabs Oddstone by touch", false, com.ideomancer.ideomod.block.movement.Stickiness.grabsSideways(oddstone, oddstone, Direction.NORTH)),
+                new Case("Odd Slime pushed the way it faces grabs stone", true, com.ideomancer.ideomod.block.movement.Stickiness.grabsSideways(oddSlimeNorth, stone, Direction.NORTH)),
+                new Case("Odd Slime pushed another way grabs stone", false, com.ideomancer.ideomod.block.movement.Stickiness.grabsSideways(oddSlimeNorth, stone, Direction.EAST)),
+                new Case("Odd Slime pushed another way pulls stone along", false, com.ideomancer.ideomod.block.movement.Stickiness.pullsAlong(oddSlimeNorth, stone, Direction.EAST)),
+                new Case("Odd Slime grabs slime", false, com.ideomancer.ideomod.block.movement.Stickiness.grabsSideways(oddSlimeNorth, slime, Direction.NORTH)));
+        for (Case c : cases) {
+            if (c.expected() != c.actual()) problems.add("\"" + c.what() + "\" should be " + c.expected());
+        }
+
+        if (problems.isEmpty()) helper.succeed();
+        else helper.fail(problems.size() + " stickiness problem(s) over " + pairs + " pairs: "
+                + String.join("; ", problems.subList(0, Math.min(10, problems.size()))));
+    }
+
+    /**
+     * The pair rules for the block BEHIND a moving block, through a real piston: three sticky
+     * pistons each pull a block back with another block behind it.
+     *   slime with Oddstone behind it: the Oddstone stays (slime may not drag Oddstone);
+     *   Odd Slime facing the way it is pulled, stone behind it: the stone comes along;
+     *   Odd Slime facing another way, stone behind it: the stone stays (not sticky for this pull).
+     * This is the one place where the piston mixin adds to an answer the game has already got
+     * from the two blocks.
+     */
+    @GameTest(template = EMPTY, timeoutTicks = 100)
+    public static void blockBehindAPulledBlockFollowsThePairRules(GameTestHelper helper) {
+        BlockState oddSlimeFacingPull = ModBlocks.ODD_SLIME.get().defaultBlockState()
+                .setValue(com.ideomancer.ideomod.block.OddSlimeBlock.FACING, Direction.WEST);
+        BlockState oddSlimeFacingUp = ModBlocks.ODD_SLIME.get().defaultBlockState()
+                .setValue(com.ideomancer.ideomod.block.OddSlimeBlock.FACING, Direction.UP);
+        BlockState[] pulled = {Blocks.SLIME_BLOCK.defaultBlockState(), oddSlimeFacingPull, oddSlimeFacingUp};
+        BlockState[] behind = {ModBlocks.ODDSTONE.get().defaultBlockState(), Blocks.STONE.defaultBlockState(), Blocks.STONE.defaultBlockState()};
+        boolean[] comesAlong = {false, true, false};
+        String[] what = {"slime with Oddstone behind", "Odd Slime facing the pull with stone behind", "Odd Slime facing up with stone behind"};
+
+        for (int row = 0; row < 3; row++) {
+            int z = 1 + row * 2;
+            helper.setBlock(new BlockPos(1, 2, z), Blocks.STICKY_PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+            helper.setBlock(new BlockPos(0, 2, z), Blocks.REDSTONE_BLOCK);       // out: head at x=2
+        }
+        helper.runAfterDelay(6, () -> {
+            for (int row = 0; row < 3; row++) {
+                helper.setBlock(new BlockPos(3, 2, 1 + row * 2), pulled[row]);
+                helper.setBlock(new BlockPos(4, 2, 1 + row * 2), behind[row]);
+            }
+        });
+        helper.runAfterDelay(8, () -> {
+            for (int row = 0; row < 3; row++) helper.setBlock(new BlockPos(0, 2, 1 + row * 2), Blocks.AIR);   // back in
+        });
+        helper.runAfterDelay(20, () -> {
+            for (int row = 0; row < 3; row++) {
+                int z = 1 + row * 2;
+                if (!helper.getBlockState(new BlockPos(2, 2, z)).is(pulled[row].getBlock())) {
+                    helper.fail(what[row] + ": the piston did not pull its block back (x=2 holds "
+                            + helper.getBlockState(new BlockPos(2, 2, z)).getBlock() + ")", new BlockPos(2, 2, z));
+                    return;
+                }
+                BlockPos expected = new BlockPos(comesAlong[row] ? 3 : 4, 2, z);
+                if (!helper.getBlockState(expected).is(behind[row].getBlock())) {
+                    helper.fail(what[row] + ": the block behind should have " + (comesAlong[row] ? "come along" : "stayed")
+                            + " (x=3 holds " + helper.getBlockState(new BlockPos(3, 2, z)).getBlock()
+                            + ", x=4 holds " + helper.getBlockState(new BlockPos(4, 2, z)).getBlock() + ")", expected);
+                    return;
+                }
+            }
+            helper.succeed();
+        });
+    }
 }

@@ -1,6 +1,7 @@
 package com.ideomancer.ideomod.block;
 
-import com.ideomancer.ideomod.block.movement.StickyType;
+import com.ideomancer.ideomod.block.movement.StickyBlock;
+import com.ideomancer.ideomod.block.movement.Stickiness;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.BlockGetter;
@@ -24,7 +25,7 @@ import java.util.function.Supplier;
  *
  * Written by Claude, directed and guided by The Ideomancer.
  */
-public class SympatheticStairBlock extends StairBlock implements ISympathetic {
+public class SympatheticStairBlock extends StairBlock implements ISympathetic, StickyBlock {
 
     private final String channel;
 
@@ -40,16 +41,13 @@ public class SympatheticStairBlock extends StairBlock implements ISympathetic {
     }
 
     @Override
-    public boolean isStickyBlock(BlockState state) {
+    public boolean isSticky(BlockState state) {
         return true;
     }
 
     @Override
-    public boolean canStickTo(BlockState state, BlockState other) {
-        // Like the full Oddstone blocks: grabs slime, honey and Odd Slime; never other
-        // Oddstone (that link is sympathetic). Nothing grabs it back (grab immunity Rule 1).
-        StickyType otherType = StickyType.of(other);
-        return StickyType.ODDSTONE.canGrab(otherType) && otherType != StickyType.NONE;
+    public boolean sticksTo(BlockState state, BlockState other) {
+        return Stickiness.oddstoneSticksTo(other);
     }
 
     /** Land mobs avoid it, as they do the full Oddstone blocks (see OddstonePathing). */

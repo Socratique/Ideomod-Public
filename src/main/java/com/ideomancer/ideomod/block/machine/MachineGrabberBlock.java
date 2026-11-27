@@ -96,7 +96,7 @@ public class MachineGrabberBlock extends AbstractMachineBlock {
      * when the target matches the grabber's type.
      */
     @Override
-    public boolean canStickTo(BlockState state, BlockState other) {
+    public boolean sticksTo(BlockState state, BlockState other) {
         // Always maintain machine family stickiness
         if (IMachineFamily.canMachineFamilyStickTo(getMachineType(), other)) return true;
 

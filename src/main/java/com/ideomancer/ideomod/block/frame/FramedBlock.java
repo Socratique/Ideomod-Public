@@ -1,5 +1,6 @@
 package com.ideomancer.ideomod.block.frame;
 
+import com.ideomancer.ideomod.block.movement.StickyBlock;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -66,7 +67,7 @@ import java.util.List;
  *
  * Written by Claude, directed and guided by The Ideomancer.
  */
-public class FramedBlock extends Block implements IFrameBlock, EntityBlock {
+public class FramedBlock extends Block implements IFrameBlock, EntityBlock, StickyBlock {
 
     public static final BooleanProperty ACTIVE = com.ideomancer.ideomod.block.ModBlockStateProperties.ACTIVE;
     public static final DirectionProperty FACING = DirectionalBlock.FACING;
@@ -520,7 +521,7 @@ public class FramedBlock extends Block implements IFrameBlock, EntityBlock {
     // ========================================================================
 
     @Override
-    public boolean isStickyBlock(BlockState state) {
+    public boolean isSticky(BlockState state) {
         return state.getValue(ACTIVE) || state.getValue(INNER_STICKY) > 0;
     }
 
@@ -529,7 +530,7 @@ public class FramedBlock extends Block implements IFrameBlock, EntityBlock {
      * rules (gated by INNER_STICKY) + permissive entries.
      */
     @Override
-    public boolean canStickTo(BlockState state, BlockState other) {
+    public boolean sticksTo(BlockState state, BlockState other) {
         Block otherBlock = other.getBlock();
         int innerSticky = state.getValue(INNER_STICKY);
 
