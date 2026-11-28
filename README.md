@@ -177,7 +177,10 @@ Hollowstone forms where Oddstone meets lava. Any lava *source* block touching Od
 
 ![Hollowstone](docs/media/hollowstone.gif)
 
-- Right-click an empty Hollowstone with a full block to put that block inside it. This is for looks only. Blocks with inventories or other stored data cannot go in.
+- Right-click an empty Hollowstone with any full block to put that block inside it. This is for looks only: a furnace inside is furnace-shaped but does not work. An item that is carrying something (a filled shulker box, a named block) is refused, so nothing can be lost.
+- The block inside faces the way it would if you placed it there (a furnace faces you, a log takes the axis of the face you clicked), and a filled Hollowstone you place turns its block again the same way.
+- Through a see-through block inside (glass, ice, slime) you see dark stone, not the world behind it.
+- Pistons move a Hollowstone with its block, unless the block inside is one pistons cannot move (obsidian, say).
 - Mined normally it drops 5 to 7 Hollowstone Shards (Fortune applies, up to 9). Nine shards craft back into one Hollowstone. Silk Touch drops the block itself.
 - When a filled Hollowstone is mined without Silk Touch, the block inside is left standing in its place.
 
@@ -223,7 +226,7 @@ Things all machine blocks share:
 
 ### The redstone blocks
 
-Repeater, Toggle, Transformer, Timer, Pulser and Engine share one model. The face receiving the strongest signal is the **input**. The block outputs on the **other five faces**, and it powers through solid blocks as a vanilla repeater does. Each has a coloured indicator that is dark when off and red when on.
+Repeater, Toggle, Transformer, Timer, Pulser and Engine share one model. The face receiving the strongest signal is the **input**. The block outputs on the **other five faces**, and it powers through solid blocks as a vanilla repeater does (not through machine blocks, which never pass power on). Each has a coloured indicator that is dark when off and red when on.
 
 ![Machine logic blocks](docs/media/logic.gif)
 
@@ -315,7 +318,7 @@ A slime block or honey block with a switch. Each redstone pulse flips it on or o
 - **Off:** it sticks only to machine blocks and active frames.
 - **On:** it also grabs as a slime block (Slime Grabber) or honey block (Honey Grabber) does. Like slime, it grabs only when it is the one moving: a machine block pushed past or under it does not drag it along (unless that block sticks to Grabbers anyway, as a Machine Base does).
 
-For one tick after being moved by a piston, Grabbers and Toggles ignore redstone changes, so a contraption does not flip its own switches while its parts land.
+A machine block moved by a piston (a move cut short included) ignores redstone changes until the end of the tick it lands in, so a contraption does not flip its own switches while its parts land. Then it looks at its inputs as if they had just changed: a signal that was already on where it lands counts, one that moved along with it does not.
 
 ### Mining
 
@@ -329,7 +332,7 @@ A Machine Base with a pickaxe in its slot. Like the Machine Piston it has no fro
 - Items drop at the Drill. Air, water, lava and unbreakable blocks are skipped.
 - Each block takes as long as it would to mine by hand with that pickaxe, and shows the same cracks while it is cut. Each breaks when its own time is up, so stone goes before the obsidian beside it.
 - It needs a constant signal. If the signal goes, the cut on that side stops and its cracks clear. While the signal stays on, it keeps cutting whatever comes into the 3×3.
-- While it is cutting, the Drill cannot be moved by pistons.
+- While it is cutting, the Drill cannot be moved by pistons, and neither can a machine it is stuck to.
 - An old Drill block or item from an earlier version loads as a Machine Base.
 
 ### Steering
@@ -342,7 +345,7 @@ A Machine Base with a boat or raft in its slot (not a chest boat). A block with 
 - **Sneak + right-click** with an empty hand opens the slot, to take the boat out.
 - **The move keys send a redstone pulse out of the face they point to,** relative to where you look: forward out of the face you look toward, back out of the face behind you, left and right out of the sides. Up and down looks don't count, only the direction you face.
 - **Jump sends a pulse out of the bottom face.**
-- **Holding a key repeats the pulse,** every half second (`seat.repeat_interval`). Each pulse lasts 2 ticks and reaches only the block on that face, which it powers like a lever would (through a solid block too).
+- **Holding a key repeats the pulse,** every half second (`seat.repeat_interval`). Each pulse lasts 2 ticks and reaches only the block on that face, which it powers like a lever would (through a solid block too, but not through a machine block).
 - **It carries you.** When a piston or any mover pushes the Seat, you move with it, so you can ride the flying machine you are steering. No pulse goes out while the Seat is moving; a held key fires again when it lands.
 - If the Seat is broken, you are put off.
 
@@ -360,6 +363,7 @@ Passes items along, one at a time, at hopper speed.
 - A redstone signal stops it, as with a hopper.
 - Items get in through the GUI, from a hopper, from another pipe, or from a [Machine Storage](#machine-storage).
 - A comparator reads how full it is.
+- Broken, it spills the item it was carrying, as a Machine Storage does. A piston moving it carries the item along.
 
 #### Machine Storage
 
@@ -384,7 +388,7 @@ Holds one bucket of water or lava.
 - The redstone logic is the reverse of the Item Pipe: here a signal means "pump".
 - Water meeting lava inside a pipe uses up both and leaves obsidian in the slot, which turns that pipe back into a Machine Base.
 - A pipe holding lava gives off light. A comparator reads empty or full.
-- Broken while full, it keeps its fluid: placed again it is still full. A Machine Base given a water or lava
+- Broken while full, it leaves its water or lava where it stood and drops as an empty pipe. (A lava pipe drops into that lava: drain it first.) A piston moving a full pipe carries its fluid along. A Machine Base given a water or lava
   bucket becomes a full Fluid Pipe; taking the bucket out turns it back into a Machine Base.
 
 ### Machine Base
@@ -543,7 +547,7 @@ Commands, both for operators:
 This is a snapshot, so here is what is known to be unfinished. Most of these come from reading the code and have not all been checked in the game.
 
 - **Placeholder art** on the Machine Timer: a plain stand-in Claude drew when the block was added, waiting for a real texture.
-- **Hollowstone** loses its inner block when mined with Silk Touch or destroyed by anything other than a player, and cannot be moved by pistons.
+- **Hollowstone** loses its inner block when destroyed by anything other than a player (an explosion, say).
 - **Furnace Array size limits** are read at startup, so `/ideomod reload` does not change them until a restart.
 - **No world generation beyond Oddstone ore and Hollowstone formations.** The larger overhaul sketched in the design notes has not been started.
 - **Framed glass, slime and other see-through blocks** look solid in the inventory. Placed in the world they look right.
