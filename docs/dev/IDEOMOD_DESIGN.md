@@ -1523,17 +1523,6 @@ Written by an unnamed person -- the player character's past self (Steve, though 
 
 ## 4. WORLDGEN & GEOLOGY
 
-### Continental Terrain [IDEA]
-> Large-scale terrain generation with elevation layers and realistic geography.
-
-**Design notes:**
-- Continental reshaping for more realistic landmasses
-- Elevation layer system
-- Custom river/lake generation
-- Reference: ReTerraForged, TerraBlender
-
----
-
 ### Large Ore Veins [IDEA]
 > Massive ore deposits that provide significant resources but attract danger.
 
